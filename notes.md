@@ -89,9 +89,10 @@ transfer, `/enderio info|config`.
 
 Not implemented (planned slices, see `FINDINGS.md`):
 
-1. item **filters** (extract/insert filter slots), **priority** and **dye
-   channels**; (speed tiers' *values* are ported since 0.2.4 — the tier items
-   and recipes are still gap 3);
+1. item **priority** and **dye channels**, and **self-feed**; (item filters
+   are ported since 0.2.5 as per-side BE lists set by `/enderio filter`;
+   speed tiers' *values* are ported since 0.2.4 — the tier items and recipes
+   are still gap 3);
 2. the **conduit screen** (menu/slots/toggles) — the redstone control it
    configures **is ported** since 0.2.2 (`/enderio config … redstone <mode>`);
 3. the **bundle** (several types in one block), **facades**, the Yeta Wrench
@@ -880,16 +881,201 @@ logs are untouched.
 > `cc37ebc6db10975196ebda6c9f425e74f5edc2267b41d368b7844c86e59cc876`; `check` exit
 > 0, `fits 11cd443` made for.
 
+## Item filters (0.2.5, 2026-12-11)
+
+Pin **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 1's filter half:
+per-side allow/deny item-filter lists in the conduit's block entity, set by
+`/enderio filter`, honoured by the ticker on both the extract and the insert
+side. Package **0.2.5** (was 0.2.4).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+Repository `Team-EnderIO/EnderIO` at `ff72695a7ab226d301fe76db7bf47195f9c591ef`
+(2026-12-11, shallow clone in `/tmp`, deleted after the findings; derivation
+dump: `evidence/enderio/filters-0.2.5/jar-derivation.txt`). The ATM10 jar
+(`enderio-8.2.12-beta.jar`, SHA-1 `4e1d16a2…`) ships the same classes.
+
+| Fact | Citation |
+|---|---|
+| One extract + one insert filter **item** per conduit node: slots 0/1 of the node's 2-slot inventory, valid only for filter-capability stacks | `ItemConduit.java:46-47,149-156` |
+| The ticker tests the **extract** connection's slot-0 filter first (direction EXTRACT; empty result skips the stack), then each insert path's slot-1 filter (INSERT; empty tries the next path) — both must accept | `ItemConduitTicker.java:67-92,138-148` |
+| No filter item in the slot → no capability → no filtering at all | `ItemConduitTicker.java:87` (`if (extractFilter != null)`) |
+| Filter data: `matches` list, `isDenyList`, `shouldCompareComponents`, `damageFilterMode`; codec caps the list at 256 ids | `EnderItemFilter.java:21-35` |
+| Matching: damage-mode gate, then item identity (`isSameItem`), components only when the advanced flag says so; allow passes listed, deny passes unlisted; no match inverts by mode — so an **empty allow filter item blocks everything** | `EnderItemFilter.java:63-81` |
+| Menu capacities by filter-item type: BASIC 9, ADVANCED 18, BIG 36, BIG_ADVANCED 36 slots (rows × 9); components/damage modes only on the advanced types | `EnderItemFilterItem.java:90-93,112-114` |
+| No tag matching in the general filter (the mod-id filter is a separate type matching namespaces) | `EnderItemFilter.test` (no tag read); `ModIdItemFilter.java:41-56` |
+| No redstone interaction in filters themselves; extraction's redstone gate is the connection config's `canExtract` (ported in 0.2.2) | `ItemConduitConnectionConfig.java:73-83` |
+
+### The change (and the recorded deviation)
+
+- `src/runtime.rs`: `FilterMode { Allow, Deny }`, `ItemFilterList { mode,
+  items }` capped at `MAX_FILTER_ITEMS = 36` (the largest menu, BIG), with
+  `accepts(item_id)` — empty list accepts everything, allow accepts only
+  listed ids, deny accepts everything but listed ids, all by item id.
+  `ConduitConfig` gains `extract_filters`/`insert_filters` per face;
+  saved/restored through `Saved`/`SavedFilter` like the redstone controls.
+- `src/support.rs`: each list saves in the block entity as
+  `extractFilter<face>` / `insertFilter<face>` strings
+  (`allow:minecraft:stone`, `deny:minecraft:dirt,minecraft:gravel`); absent
+  or damaged text reads as the absent filter. `/enderio info` prints
+  `Conduit: filters …` (or `filters none`). **`/enderio filter <x> <y> <z>
+  <side> <extract|insert> <allow|deny> <item:item>`** (operator level 2)
+  appends one item id (typed `item` argument, so namespaced ids survive —
+  a `word` cannot carry the colon); the separate `… <extract|insert> clear`
+  usage empties a list. Side/direction/mode are parsed and refused
+  **before** the conduit is touched, an unknown item is refused by the
+  dispatcher's item argument (`Unknown item '…'`) before the handler runs,
+  switching a live list's mode without clearing is refused, and a full list
+  (36) is refused — no refusal writes anything.
+- The ticker maps the source handler's current item kinds to ids once per
+  destination and moves only kinds both the source side's extract list and
+  the destination side's insert list accept (upstream's EXTRACT-then-INSERT
+  test order), through the existing `move_resources` predicate.
+
+**Deviation (recorded, same stand-in class as `/enderio tier`):** upstream's
+filters are per-*node* filter items (one extract, one insert per conduit),
+not per side; this port holds per-side lists in the block entity because the
+conduit screen and the filter items are gap 2/3 work and the brief for this
+slice asks for per-side lists. For the single-conduit rigs upstream and this
+port coincide; on a multi-conduit network the scopes differ. Also: an empty
+list here means *no filter item* (unfiltered), matching the ticker's
+null-capability path — upstream's empty allow *item* would block everything,
+but there is no filter item to be empty in this port. Matching is by item id
+only: `blocked(shouldCompareComponents)` (advanced filters compare stack
+components; the command stores ids), `blocked(DamageFilterMode)` (ids 0–10
+damage-ratio modes need the stack's damage read), and the other filter types
+are `blocked(filter-item-types)` (limited/existing/mod-id filters and the
+filter items/recipes themselves, gap 2/3).
+
+### Red → green (TDD)
+
+Red first, with the predicate stubbed to accept everything and saved lists
+dropped on restore (`evidence/enderio/filters-0.2.5/sdk-test-red.log`,
+exit 101):
+
+```
+test runtime::tests::a_deny_filter_rejects_only_listed_items ... FAILED
+test runtime::tests::an_allow_filter_accepts_only_listed_items ... FAILED
+    a filtered extract side must reject dirt
+test runtime::tests::filter_lists_round_trip_through_the_saved_config ... FAILED
+test result: FAILED. 33 passed; 3 failed
+```
+
+Then implemented; green at **37 passed, 0 failed** (`sdk-test-green.log`) —
+the 31 from 0.2.4 plus five runtime filter tests and one support round-trip.
+
+### Ladder (pin `11cd443`, every step through `build-slot.sh`, `CARGO_INCREMENTAL=0`)
+
+`BUILD_LOCAL` unset (remote-forwarded) for test/clippy/fmt/build/check, as
+since the SDK migration. **Scoped local step (the only `BUILD_LOCAL=1` use):
+`fits`** — the remote forwarder drops the local `HORIZON_SDK_BASE` channel
+(exit 2, first attempt in `sdk-fits-local.log`'s history; the green run is
+the file's content), locally with the channel it reports the pin. One
+harness-code fix during the ladder: `cargo fmt` (formatting only) was run
+locally once because the remote fmt step does not sync `src/` back; the
+green `fmt --check` evidence is the remote run after it.
+
+| Step | Command | Result |
+|---|---|---|
+| filter red | `cargo test --offline` | **33 passed, 3 failed**, exit 101 — `sdk-test-red.log` |
+| tests | `cargo test --offline` | **37 passed**, 0 failed — `sdk-test-green.log` |
+| clippy | `cargo clippy --all-targets --offline -- -D warnings` | exit 0, 0 warnings (after two `needless_range_loop` fixes in the new lines) — `sdk-clippy.log` |
+| fmt | `cargo fmt --check` | exit 0 — `sdk-fmt.log` |
+| package ×2 | `rm -f Cargo.lock; cargo horizon-mod build`, twice | **byte-identical**, **62,971 B**, 20 entries, no `Cargo.lock` packed — `sdk-build.log`, `sdk-build-second.log` |
+| check | `cargo horizon-mod check enderio.hmod` | `enderio 0.2.5 (native-mod, format native-1/11cd443…/e59da90…, for 26.3)`, 62,971 B, **exit 0** — `sdk-check.log` |
+| fits | `cargo horizon-mod fits enderio.hmod --build 11cd443` (local slot, channel set) | `11cd443 made for`, exit 0 — `sdk-fits-local.log` |
+| package sha256 | `sha256sum enderio.hmod` | `eabcb41c1c47d58a9927305f907d4331ed8e5b4760c8a411d7d7612d96802733` (both builds) |
+
+### In game at this pin (launcher-built game, `native-11cd443-619c59048134`, package 0.2.5)
+
+`ports/tools/launcher-game.sh build enderio` (`launcher-build.log`), then
+one leased `tools/e2e.sh` run per leg set. The 0.2.4 legs (control, A–E, G,
+H, I tier, F loot) re-ran green in the same run, plus:
+
+```
+== J0: without a filter the first stack moves unfiltered (control) ==
+  first arrival: stone 32, dirt 0
+  after another cycle: stone 32, dirt 32
+== J: an extract allow-filter moves only stone (dirt placed first) ==
+  bad side reply: Unknown side 'sideways': down, up, north, south, west or east.
+  bad direction reply: Unknown filter direction 'bogus': extract or insert.
+  bad mode reply: Unknown filter mode 'sometimes': allow, deny or clear.
+  bad item reply: Unknown item 'minecraft:made_up_item_xyz'   (dispatcher; info then reads filters none)
+  Conduit: west extract filter allow minecraft:stone
+  Conduit: filters west=extract=allow:minecraft:stone
+  first arrival: target stone 32, dirt 0; source stone 0, dirt 32
+  after another cycle: target stone 32, dirt 0
+== K: the mirror rig, filtered to dirt, moves the dirt instead ==
+  first arrival: target stone 0, dirt 32; source stone 32, dirt 0
+== L: an insert deny-filter holds the dirt back at the destination ==
+  Conduit: east insert filter deny minecraft:dirt
+  mode switch reply: That side's insert filter is a deny list of 1 item(s): clear it before switching mode.
+  first arrival: target stone 32, dirt 0; source stone 0, dirt 32
+PASS: … EXIT:0        (evidence/enderio/filters-0.2.5/e2e-launcher.log)
+```
+
+J is the fail-capable core: the source's **first** slot holds dirt, so an
+unfiltered conduit would land 32 dirt in cycle one (J0 proves exactly that
+on its rig); the filtered rig's first arrival — polled tick by tick until
+anything lands — is 32 stone / 0 dirt, both parsed `ctl container` counts,
+and a further cycle moves no dirt. K mirrors it through dirt. L proves the
+insert list is honoured at the destination. `SELFTEST=1` inverts J's dirt
+assertion after the tier and redstone legs have passed:
+`FAIL: SELFTEST: the filtered target holds no dirt (0), so the check is
+alive` + `EXIT:1` (`e2e-launcher-selftest.log`). No screenshot: headless
+parsed counts only, stated not claimed.
+
+One harness flake measured and kept (`e2e-launcher-f-flake.log`): the first
+run failed only at F's ground-entity count — `drops: {"enderio:conduit": 1}`
+with `items_left_on_ground: 0` (the drop had landed in the player's
+inventory; the 0.2.4 run read 1/1). The leg now also accepts the conduit in
+the player's inventory; the `drops` assertion itself is unchanged and was
+green in both runs. **Stale logs:** `find -size 0` over
+`evidence/enderio{,-e2e}`: **0** zero-byte logs.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, toggles, redstone control, tier rates, loot | **tested** | e2e control + A–E, G, H, I, F at this pin (above) |
+| **per-side extract/insert item filters** (this slice) | **tested** | J0 unfiltered control, J stone-only (32/0, dirt first), K mirror dirt, L insert deny, refusals (side/direction/mode/item/mode-switch) |
+| filter items, recipes, screen; component/damage matching; limited/existing/mod-id filter types | **not ported** | `blocked(shouldCompareComponents)`, `blocked(DamageFilterMode)`, `blocked(filter-item-types)`; gaps 2–3 |
+| priority, dye channels, self-feed | **not ported** | gap 1 remainder (next slice) |
+| bundle, facades, wrench/probe, waterlogging; energy/fluid/redstone conduits; machines/mobs/items; alloy + recipe | **not ported** | gaps 3–7, unchanged |
+
+### Changelog (0.2.5)
+
+> **0.2.5 — per-side item filters.** Each side now carries allow/deny item
+> lists (extract and insert) saved in the conduit's block entity and set by
+> `/enderio filter <x> <y> <z> <side> <extract|insert> <allow|deny> <item>`
+> (or `clear`); `/enderio info` prints them. The ticker moves only kinds
+> both the extract and insert lists accept — upstream tests the extract
+> filter, then each destination's insert filter. Item-id matching only (no
+> component/damage modes, no tag matching — upstream's general filter has
+> none either); lists cap at 36 ids, the largest upstream filter menu.
+> Deviation recorded: upstream's filters are per-node filter *items*, here
+> per-side lists until the conduit screen lands. Package: 20 entries,
+> **62,971 B**, sha256
+> `eabcb41c1c47d58a9927305f907d4331ed8e5b4760c8a411d7d7612d96802733`;
+> `check` exit 0, `fits 11cd443` made for.
+
 ## Next slice
 
 Gap 1's remainder, in order (`## Slice boundary and gaps` item 1; FINDINGS
-"Next slices" item 1): **item filters** — per-side extract/insert filter lists
-saved in the conduit's block entity, set through the same operator-command
-stand-in the toggles use (`/enderio config … filter …`), with the ticker taking
-only filtered stacks on a filtered side. In-game assertion that proves it: a
-two-chest rig whose source holds 32 stone + 32 dirt and whose extract side
-filters stone — after exactly one basic cycle the target holds 32 stone and 0
-dirt (parsed `ctl container` counts), the mirror rig filtered to dirt moves the
-dirt instead, and an empty filter extracts everything (SELFTEST inversion
-fails). If the filter items/screen surface proves to block the command stand-in
-the way tiers did not, fall back to gap 2's screen slice and say so.
+"Next slices" item 1): **dye channels** — per-side `insertChannel` /
+`extractChannel` (default GREEN, `ItemConduitConnectionConfig.java:20-26`)
+saved beside the filters, with the network moving items only between sides
+sharing a channel (upstream ticks per channel,
+`ItemConduitTicker.java:38-45`). Why it fits the tier: it is the same
+per-side-configuration shape as redstone control, filters and tiers in this
+deep-tier conduit slice — no screen, no new block. In-game assertion that
+proves it: a two-chest rig with the source side's extract channel set to
+red and the destination's insert channel left green moves nothing in three
+cycles (parsed counts stay source-full/target-empty); set the destination
+to red and the same source's 5 stone arrives (parsed counts move); a
+green/green control rig moves its 5 stone throughout (SELFTEST inversion
+fails). After channels: **priority** (per-side extract ordering, clamped
+−9999..9999) and **self-feed**, then gap 2's conduit screen.

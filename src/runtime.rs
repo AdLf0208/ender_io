@@ -205,6 +205,147 @@ impl RedstoneControl {
     }
 }
 
+/// How many item ids one filter list holds at most: the largest upstream
+/// filter menu's slot count (BIG / BIG_ADVANCED, 4 rows of 9;
+/// `EnderItemFilterItem.Type` in upstream).
+pub const MAX_FILTER_ITEMS: usize = 36;
+
+/// Whether a filter list is an allow list or a deny list (upstream
+/// `EnderItemFilter.isDenyList`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FilterMode {
+    /// Only listed items pass (upstream `isDenyList = false`).
+    #[default]
+    Allow,
+    /// Listed items are refused, everything else passes (`isDenyList = true`).
+    Deny,
+}
+
+impl FilterMode {
+    /// The mode's command name (`allow` / `deny`).
+    pub fn name(self) -> &'static str {
+        match self {
+            FilterMode::Allow => "allow",
+            FilterMode::Deny => "deny",
+        }
+    }
+
+    /// The mode a name sets: `allow`/`whitelist` and `deny`/`blacklist`.
+    pub fn named(text: &str) -> Option<Self> {
+        match text.to_lowercase().as_str() {
+            "allow" | "whitelist" => Some(FilterMode::Allow),
+            "deny" | "blacklist" => Some(FilterMode::Deny),
+            _ => None,
+        }
+    }
+
+    /// The saved form: 0 for allow, 1 for deny.
+    pub fn saved(self) -> i32 {
+        match self {
+            FilterMode::Allow => 0,
+            FilterMode::Deny => 1,
+        }
+    }
+
+    /// The mode a saved id names; anything but 1 reads as allow.
+    pub fn from_saved(id: i32) -> Self {
+        if id == 1 {
+            FilterMode::Deny
+        } else {
+            FilterMode::Allow
+        }
+    }
+}
+
+/// One side's item filter: a mode and the item ids it lists (upstream
+/// `EnderItemFilter`'s matches, reduced to ids by the command stand-in).
+///
+/// An empty list is no filter at all — upstream's ticker filters only when a
+/// filter item sits in the node's slot, and this port has no filter items
+/// (gap 2's screen), so an empty list is the absent filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemFilterList {
+    mode: FilterMode,
+    items: Vec<String>,
+}
+
+impl Default for ItemFilterList {
+    fn default() -> Self {
+        ItemFilterList::EMPTY
+    }
+}
+
+impl ItemFilterList {
+    /// No filter: an allow list with nothing in it.
+    pub const EMPTY: ItemFilterList = ItemFilterList {
+        mode: FilterMode::Allow,
+        items: Vec::new(),
+    };
+
+    /// A list of `mode` over `items`: blanks dropped, duplicates dropped,
+    /// capped at [`MAX_FILTER_ITEMS`].
+    pub fn new(mode: FilterMode, items: Vec<String>) -> Self {
+        let mut list = ItemFilterList {
+            mode,
+            items: Vec::new(),
+        };
+        for item in items {
+            if !item.is_empty()
+                && !list.items.contains(&item)
+                && list.items.len() < MAX_FILTER_ITEMS
+            {
+                list.items.push(item);
+            }
+        }
+        list
+    }
+
+    pub fn mode(&self) -> FilterMode {
+        self.mode
+    }
+
+    pub fn items(&self) -> &[String] {
+        &self.items
+    }
+
+    /// Whether this list filters anything: an empty list is no filter.
+    pub fn is_active(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// Whether `item_id` passes this filter. An empty list passes
+    /// everything (the absent filter); an allow list passes only listed
+    /// items; a deny list passes everything but listed items (upstream
+    /// `EnderItemFilter.test` with item-identity matching).
+    pub fn accepts(&self, item_id: &str) -> bool {
+        if self.items.is_empty() {
+            return true;
+        }
+        let listed = self.items.iter().any(|item| item == item_id);
+        match self.mode {
+            FilterMode::Allow => listed,
+            FilterMode::Deny => !listed,
+        }
+    }
+
+    /// This list with `item_id` added, or `None` when it already holds
+    /// [`MAX_FILTER_ITEMS`] other items.
+    pub fn with_item(&self, item_id: &str) -> Option<ItemFilterList> {
+        if self.items.iter().any(|item| item == item_id) {
+            return Some(self.clone());
+        }
+        if self.items.len() >= MAX_FILTER_ITEMS {
+            return None;
+        }
+        let mut items = self.items.clone();
+        items.push(item_id.to_string());
+        Some(ItemFilterList {
+            mode: self.mode,
+            items,
+        })
+    }
+}
+
 /// Every face's connection bit, for [`connection_bits`]' `u8`.
 const ALL_FACES: u8 = (1 << FACE_COUNT) - 1;
 
@@ -252,11 +393,16 @@ pub fn is_connected(bits: u8, face: Face) -> bool {
     face < FACE_COUNT && bits & (1 << face) != 0
 }
 
+/// Six empty (absent) filter lists, one per face.
+fn empty_filters() -> [ItemFilterList; FACE_COUNT] {
+    std::array::from_fn(|_| ItemFilterList::EMPTY)
+}
+
 /// A conduit's per-side configuration (upstream
 /// `ItemConduitConnectionConfig`): which connected sides extract, which
 /// insert, whether the extract sides round-robin their destinations, and which
 /// redstone control gates each side's extraction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConduitConfig {
     /// One bit per face that may insert.
     insert: u8,
@@ -268,6 +414,10 @@ pub struct ConduitConfig {
     extract_control: [RedstoneControl; FACE_COUNT],
     /// The conduit's tier: whose jar-data rate and cycle its extraction uses.
     tier: ConduitTier,
+    /// Each face's extraction filter, in face order.
+    extract_filters: [ItemFilterList; FACE_COUNT],
+    /// Each face's insertion filter, in face order.
+    insert_filters: [ItemFilterList; FACE_COUNT],
 }
 
 impl Default for ConduitConfig {
@@ -282,7 +432,7 @@ impl ConduitConfig {
     /// [`RedstoneControl::NeverActive`] — so a fresh conduit moves nothing
     /// until a side's redstone control is set (`ItemConduitConnectionConfig`
     /// `canExtract`).
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         ConduitConfig {
             insert: 0,
             extract: ALL_FACES,
@@ -291,6 +441,8 @@ impl ConduitConfig {
             // This port places the basic item conduit, so a fresh conduit is
             // `enderio:item` at its jar-data rate (32 per 20 ticks).
             tier: TIER_ITEM,
+            extract_filters: empty_filters(),
+            insert_filters: empty_filters(),
         }
     }
 
@@ -361,6 +513,52 @@ impl ConduitConfig {
         self
     }
 
+    /// `face`'s extraction filter (empty = no filter).
+    pub fn extract_filter(&self, face: Face) -> &ItemFilterList {
+        static EMPTY: ItemFilterList = ItemFilterList::EMPTY;
+        if face < FACE_COUNT {
+            &self.extract_filters[face]
+        } else {
+            &EMPTY
+        }
+    }
+
+    /// `face`'s insertion filter (empty = no filter).
+    pub fn insert_filter(&self, face: Face) -> &ItemFilterList {
+        static EMPTY: ItemFilterList = ItemFilterList::EMPTY;
+        if face < FACE_COUNT {
+            &self.insert_filters[face]
+        } else {
+            &EMPTY
+        }
+    }
+
+    /// Whether `face`'s extraction filter passes `item_id`.
+    pub fn accepts_extract(&self, face: Face, item_id: &str) -> bool {
+        self.extract_filter(face).accepts(item_id)
+    }
+
+    /// Whether `face`'s insertion filter passes `item_id`.
+    pub fn accepts_insert(&self, face: Face, item_id: &str) -> bool {
+        self.insert_filter(face).accepts(item_id)
+    }
+
+    /// `face` extracting under `filter`.
+    pub fn with_extract_filter(mut self, face: Face, filter: ItemFilterList) -> Self {
+        if face < FACE_COUNT {
+            self.extract_filters[face] = filter;
+        }
+        self
+    }
+
+    /// `face` inserting under `filter`.
+    pub fn with_insert_filter(mut self, face: Face, filter: ItemFilterList) -> Self {
+        if face < FACE_COUNT {
+            self.insert_filters[face] = filter;
+        }
+        self
+    }
+
     /// The configuration as the block entity saves it (upstream keeps each
     /// side's connection config in its node data).
     pub fn saved(&self) -> Saved {
@@ -370,6 +568,8 @@ impl ConduitConfig {
             round_robin: self.round_robin,
             extract_control: std::array::from_fn(|face| self.extract_control[face].saved()),
             tier: self.tier.id.to_string(),
+            extract_filters: std::array::from_fn(|face| saved_filter(&self.extract_filters[face])),
+            insert_filters: std::array::from_fn(|face| saved_filter(&self.insert_filters[face])),
         }
     }
 
@@ -393,7 +593,36 @@ impl ConduitConfig {
             // (4 per 20 ticks); an absent tier never reaches here, because
             // the glue reads a missing key as the basic item conduit.
             tier: ConduitTier::named_or_fallback(&saved.tier),
+            extract_filters: std::array::from_fn(|face| {
+                ItemFilterList::new(
+                    filter_mode_of(&saved.extract_filters[face]),
+                    saved.extract_filters[face].items.clone(),
+                )
+            }),
+            insert_filters: std::array::from_fn(|face| {
+                ItemFilterList::new(
+                    filter_mode_of(&saved.insert_filters[face]),
+                    saved.insert_filters[face].items.clone(),
+                )
+            }),
         }
+    }
+}
+
+/// The mode a saved filter's deny flag names.
+fn filter_mode_of(saved: &SavedFilter) -> FilterMode {
+    if saved.deny {
+        FilterMode::Deny
+    } else {
+        FilterMode::Allow
+    }
+}
+
+/// A filter list as the block entity saves it.
+fn saved_filter(list: &ItemFilterList) -> SavedFilter {
+    SavedFilter {
+        deny: list.mode == FilterMode::Deny,
+        items: list.items.clone(),
     }
 }
 
@@ -411,6 +640,29 @@ pub struct Saved {
     /// The conduit tier's id (`enderio:item` and up); an unknown id reads as
     /// the codec fallback in [`ConduitConfig::from_saved`].
     pub tier: String,
+    /// Each face's extraction filter, in face order.
+    pub extract_filters: [SavedFilter; FACE_COUNT],
+    /// Each face's insertion filter, in face order.
+    pub insert_filters: [SavedFilter; FACE_COUNT],
+}
+
+/// A filter list as saved: its mode as a deny flag and its item ids.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFilter {
+    /// Whether the list is a deny list.
+    pub deny: bool,
+    /// The listed item ids.
+    pub items: Vec<String>,
+}
+
+impl SavedFilter {
+    /// An absent filter (allow, nothing listed).
+    pub fn empty() -> Self {
+        SavedFilter {
+            deny: false,
+            items: Vec::new(),
+        }
+    }
 }
 
 /// `mask` with `face`'s bit set or cleared.
@@ -532,6 +784,8 @@ mod tests {
                 round_robin: false,
                 extract_control: never,
                 tier: TIER_ITEM.id.to_string(),
+                extract_filters: std::array::from_fn(|_| SavedFilter::empty()),
+                insert_filters: std::array::from_fn(|_| SavedFilter::empty()),
             }),
             ConduitConfig::new()
         );
@@ -542,6 +796,8 @@ mod tests {
                 round_robin: false,
                 extract_control: [9; FACE_COUNT],
                 tier: TIER_ITEM.id.to_string(),
+                extract_filters: std::array::from_fn(|_| SavedFilter::empty()),
+                insert_filters: std::array::from_fn(|_| SavedFilter::empty()),
             }),
             ConduitConfig::new()
         );
@@ -560,6 +816,7 @@ mod tests {
             );
             assert!(
                 fresh
+                    .clone()
                     .with_extract_control(face, RedstoneControl::AlwaysActive)
                     .can_extract(face, false),
                 "face {face} does not extract under AlwaysActive"
@@ -867,5 +1124,100 @@ mod tests {
         let restored = ConduitConfig::from_saved(damaged);
         assert_eq!(restored.tier(), CODEC_FALLBACK_TIER);
         assert_eq!(restored.tier().transfer_rate, 4);
+    }
+
+    #[test]
+    fn an_allow_filter_accepts_only_listed_items() {
+        // Upstream `EnderItemFilter.test` (allow): a listed item passes, an
+        // unlisted one is refused (empty result), per direction.
+        let config = ConduitConfig::new().with_extract_filter(
+            WEST,
+            ItemFilterList::new(FilterMode::Allow, vec!["minecraft:stone".to_string()]),
+        );
+        assert!(config.accepts_extract(WEST, "minecraft:stone"));
+        assert!(
+            !config.accepts_extract(WEST, "minecraft:dirt"),
+            "a filtered extract side must reject dirt"
+        );
+        // The filter is per side: EAST has none and accepts everything.
+        assert!(config.accepts_extract(EAST, "minecraft:dirt"));
+        // And per direction: WEST's insert side is unfiltered.
+        assert!(config.accepts_insert(WEST, "minecraft:dirt"));
+    }
+
+    #[test]
+    fn a_deny_filter_rejects_only_listed_items() {
+        let config = ConduitConfig::new().with_insert_filter(
+            EAST,
+            ItemFilterList::new(FilterMode::Deny, vec!["minecraft:dirt".to_string()]),
+        );
+        assert!(!config.accepts_insert(EAST, "minecraft:dirt"));
+        assert!(config.accepts_insert(EAST, "minecraft:stone"));
+    }
+
+    #[test]
+    fn an_empty_filter_accepts_everything() {
+        // No filter item in upstream's slot means no filtering; the empty
+        // list is that absent filter here.
+        let fresh = ConduitConfig::new();
+        for face in 0..FACE_COUNT {
+            assert!(fresh.accepts_extract(face, "minecraft:stone"));
+            assert!(fresh.accepts_extract(face, "minecraft:dirt"));
+            assert!(fresh.accepts_insert(face, "minecraft:stone"));
+            assert!(!fresh.extract_filter(face).is_active());
+        }
+    }
+
+    #[test]
+    fn filter_lists_round_trip_through_the_saved_config() {
+        let config = ConduitConfig::new()
+            .with_extract_filter(
+                WEST,
+                ItemFilterList::new(
+                    FilterMode::Allow,
+                    vec!["minecraft:stone".to_string(), "minecraft:dirt".to_string()],
+                ),
+            )
+            .with_insert_filter(
+                EAST,
+                ItemFilterList::new(FilterMode::Deny, vec!["minecraft:gravel".to_string()]),
+            );
+        let saved = config.saved();
+        assert_eq!(saved.extract_filters[WEST].items.len(), 2);
+        assert!(!saved.extract_filters[WEST].deny);
+        assert!(saved.insert_filters[EAST].deny);
+        assert_eq!(ConduitConfig::from_saved(saved), config);
+    }
+
+    #[test]
+    fn a_filter_list_dedups_and_caps_at_the_largest_menu() {
+        let list = ItemFilterList::new(
+            FilterMode::Allow,
+            vec![
+                "minecraft:stone".to_string(),
+                "minecraft:stone".to_string(),
+                String::new(),
+            ],
+        );
+        assert_eq!(list.items(), ["minecraft:stone"]);
+        assert_eq!(list.with_item("minecraft:stone"), Some(list.clone()));
+        let mut full = ItemFilterList::new(FilterMode::Allow, vec![]);
+        for index in 0..MAX_FILTER_ITEMS {
+            full = full
+                .with_item(&format!("minecraft:item_{index}"))
+                .expect("under the cap");
+        }
+        assert_eq!(full.items().len(), MAX_FILTER_ITEMS);
+        assert_eq!(full.with_item("minecraft:one_more"), None);
+        // Mode names and saved ids.
+        assert_eq!(FilterMode::named("allow"), Some(FilterMode::Allow));
+        assert_eq!(FilterMode::named("whitelist"), Some(FilterMode::Allow));
+        assert_eq!(FilterMode::named("deny"), Some(FilterMode::Deny));
+        assert_eq!(FilterMode::named("blacklist"), Some(FilterMode::Deny));
+        assert_eq!(FilterMode::named("everything"), None);
+        assert_eq!(FilterMode::Allow.saved(), 0);
+        assert_eq!(FilterMode::Deny.saved(), 1);
+        assert_eq!(FilterMode::from_saved(1), FilterMode::Deny);
+        assert_eq!(FilterMode::from_saved(9), FilterMode::Allow);
     }
 }

@@ -29,10 +29,20 @@
 #     exactly 32 items, one 20-tick cycle's budget (`item.json` transfer_rate);
 #  I  chest (56) - conduit (57) - chest (58) set to the ender tier
 #     (`/enderio tier`): the first jump is exactly 64, that tier's own rate
-#     (`ender_item.json` 64 per 10 ticks), and a bad tier name is refused.
+#     (`ender_item.json` 64 per 10 ticks), and a bad tier name is refused;
+#  J0 chest (60) - conduit (61) - chest (62), no filter: the first stack
+#     (stone, placed first) moves unfiltered in one cycle, the dirt in the
+#     next (control: the filter, not the slot order, holds dirt back in J);
+#  J  chest (64) - conduit (65) - chest (66), extract allow-filter stone,
+#     dirt placed FIRST: the first cycle lands exactly 32 stone / 0 dirt and
+#     later cycles move no dirt; bad side/mode/item refused before any write;
+#  K  the mirror rig (68/69/70), extract allow-filter dirt: 32 dirt / 0 stone;
+#  L  chest (72) - conduit (73) - chest (74), insert deny-filter dirt: the
+#     stone moves and the dirt stays; a mode switch without clear is refused.
 #
-# SELFTEST=1 flips A's assertion (the source must still hold its stone), so the
-# scenario must FAIL; that proves the check can fail.
+# SELFTEST=1 inverts J's dirt assertion (the target must hold 32 dirt), so
+# the scenario must FAIL after the tier and redstone legs; that proves the
+# check can fail.
 #
 # FORMAT (2026-11-18): the port is one flat SDK package, so the code and the
 # content travel together — there is no `--dev-mod` folder, no embedded content
@@ -141,8 +151,8 @@ arena() {
         fi
     done
     [ "$loaded" = true ] || fail "the End arena chunk never loaded"
-    ctl command "execute in minecraft:the_end run fill -8 99 -8 64 99 8 minecraft:stone"
-    ctl command "execute in minecraft:the_end run fill -8 100 -8 64 108 8 minecraft:air"
+    ctl command "execute in minecraft:the_end run fill -8 99 -8 80 99 8 minecraft:stone"
+    ctl command "execute in minecraft:the_end run fill -8 100 -8 80 108 8 minecraft:air"
     ctl command "execute in minecraft:the_end run kill @e[type=!player]"
     ctl wait 20
 }
@@ -225,16 +235,10 @@ ctl wait 45
 say "enderio config 1 100 0 east insert on"
 ctl wait 45
 echo "  source after: $(count 0 100 0 minecraft:stone), target after: $(count 2 100 0 minecraft:stone)"
-if [ "$SELFTEST" = 1 ]; then
-    echo "(selftest: asserting A's source still holds its 5 stone)"
-    [ "$(count 0 100 0 minecraft:stone)" = 5 ] \
-        || fail "SELFTEST: the source chest is empty (5 stone moved), so the check is alive"
-else
-    [ "$(count 0 100 0 minecraft:stone)" = 0 ] \
-        || fail "the source chest still holds $(count 0 100 0 minecraft:stone) stone"
-    [ "$(count 2 100 0 minecraft:stone)" = 5 ] \
-        || fail "the target chest holds $(count 2 100 0 minecraft:stone) stone, not 5"
-fi
+[ "$(count 0 100 0 minecraft:stone)" = 0 ] \
+    || fail "the source chest still holds $(count 0 100 0 minecraft:stone) stone"
+[ "$(count 2 100 0 minecraft:stone)" = 5 ] \
+    || fail "the target chest holds $(count 2 100 0 minecraft:stone) stone, not 5"
 
 echo "== B: two chests with no conduit between move nothing (control) =="
 block_at 8 0 minecraft:chest
@@ -420,6 +424,181 @@ echo "  first cycle jump: $first (target was $i_before, source now $(count 56 10
 [ "$(count 56 100 0 minecraft:stone)" = 64 ] \
     || fail "I's source holds $(count 56 100 0 minecraft:stone) stone, not 64 after one 64-item cycle"
 
+echo "== J0: without a filter the first stack moves unfiltered (control) =="
+block_at 60 0 minecraft:chest
+block_at 61 0 enderio:conduit
+block_at 62 0 minecraft:chest
+ctl wait 4
+ctl container 60 100 0 minecraft:stone 32 >/dev/null
+ctl container 60 100 0 minecraft:dirt 32 >/dev/null
+say "enderio config 61 100 0 west redstone always_active"
+say "enderio config 61 100 0 east insert on"
+for _ in $(seq 1 80); do
+    ctl wait 1
+    [ $(( $(count 62 100 0 minecraft:stone) + $(count 62 100 0 minecraft:dirt) )) -gt 0 ] && break
+done
+echo "  first arrival: stone $(count 62 100 0 minecraft:stone), dirt $(count 62 100 0 minecraft:dirt)"
+[ "$(count 62 100 0 minecraft:stone)" = 32 ] \
+    || fail "J0's first cycle did not move the first (stone) stack unfiltered"
+[ "$(count 62 100 0 minecraft:dirt)" = 0 ] \
+    || fail "J0's first cycle moved dirt before stone"
+ctl wait 45
+echo "  after another cycle: stone $(count 62 100 0 minecraft:stone), dirt $(count 62 100 0 minecraft:dirt)"
+[ "$(count 62 100 0 minecraft:dirt)" = 32 ] \
+    || fail "J0's dirt never moved without a filter"
+
+echo "== J: an extract allow-filter moves only stone (dirt placed first) =="
+block_at 64 0 minecraft:chest
+block_at 65 0 enderio:conduit
+block_at 66 0 minecraft:chest
+ctl wait 4
+ctl container 64 100 0 minecraft:dirt 32 >/dev/null
+ctl container 64 100 0 minecraft:stone 32 >/dev/null
+# Bad filter commands are refused before anything is written.
+say "enderio filter 65 100 0 sideways extract allow minecraft:stone"
+ctl wait 4
+bad_side=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown side' || true)
+echo "  bad side reply: $bad_side"
+case "$bad_side" in
+    "Unknown side 'sideways': down, up, north, south, west or east.") ;;
+    *) fail "expected the side refusal, got '$bad_side'" ;;
+esac
+say "enderio filter 65 100 0 west bogus allow minecraft:stone"
+ctl wait 4
+bad_dir=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown filter direction' || true)
+echo "  bad direction reply: $bad_dir"
+case "$bad_dir" in
+    "Unknown filter direction 'bogus': extract or insert.") ;;
+    *) fail "expected the direction refusal, got '$bad_dir'" ;;
+esac
+say "enderio filter 65 100 0 west extract sometimes minecraft:stone"
+ctl wait 4
+bad_mode=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown filter mode' || true)
+echo "  bad mode reply: $bad_mode"
+case "$bad_mode" in
+    "Unknown filter mode 'sometimes': allow, deny or clear.") ;;
+    *) fail "expected the mode refusal, got '$bad_mode'" ;;
+esac
+say "enderio filter 65 100 0 west extract allow minecraft:made_up_item_xyz"
+ctl wait 4
+bad_item=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 -i 'made_up_item_xyz\|unknown item\|invalid.*item' || true)
+echo "  bad item reply: $bad_item"
+say "enderio info 65 100 0"
+ctl wait 4
+j_filters=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: filters' || true)
+echo "  $j_filters"
+case "$j_filters" in
+    "Conduit: filters none") ;;
+    *) fail "a refused filter command wrote something: '$j_filters'" ;;
+esac
+say "enderio filter 65 100 0 west extract allow minecraft:stone"
+ctl wait 4
+j_confirm=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'extract filter allow' || true)
+echo "  $j_confirm"
+case "$j_confirm" in
+    "Conduit: west extract filter allow minecraft:stone") ;;
+    *) fail "expected the filter confirmation, got '$j_confirm'" ;;
+esac
+say "enderio info 65 100 0"
+ctl wait 4
+j_filters=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: filters' || true)
+echo "  $j_filters"
+case "$j_filters" in
+    "Conduit: filters west=extract=allow:minecraft:stone") ;;
+    *) fail "expected the info filter line, got '$j_filters'" ;;
+esac
+say "enderio config 65 100 0 west redstone always_active"
+say "enderio config 65 100 0 east insert on"
+for _ in $(seq 1 80); do
+    ctl wait 1
+    [ $(( $(count 66 100 0 minecraft:stone) + $(count 66 100 0 minecraft:dirt) )) -gt 0 ] && break
+done
+echo "  first arrival: target stone $(count 66 100 0 minecraft:stone), dirt $(count 66 100 0 minecraft:dirt); source stone $(count 64 100 0 minecraft:stone), dirt $(count 64 100 0 minecraft:dirt)"
+[ "$(count 66 100 0 minecraft:stone)" = 32 ] \
+    || fail "J's first cycle did not land exactly 32 stone"
+[ "$(count 66 100 0 minecraft:dirt)" = 0 ] \
+    || fail "J's filtered cycle moved dirt"
+[ "$(count 64 100 0 minecraft:stone)" = 0 ] \
+    || fail "J's source still holds stone"
+[ "$(count 64 100 0 minecraft:dirt)" = 32 ] \
+    || fail "J's source lost its filtered-out dirt"
+ctl wait 45
+echo "  after another cycle: target stone $(count 66 100 0 minecraft:stone), dirt $(count 66 100 0 minecraft:dirt)"
+[ "$(count 66 100 0 minecraft:dirt)" = 0 ] \
+    || fail "J's filter leaked dirt on a later cycle"
+if [ "$SELFTEST" = 1 ]; then
+    echo "(selftest: asserting J's target holds 32 dirt)"
+    [ "$(count 66 100 0 minecraft:dirt)" = 32 ] \
+        || fail "SELFTEST: the filtered target holds no dirt (0), so the check is alive"
+fi
+
+echo "== K: the mirror rig, filtered to dirt, moves the dirt instead =="
+block_at 68 0 minecraft:chest
+block_at 69 0 enderio:conduit
+block_at 70 0 minecraft:chest
+ctl wait 4
+ctl container 68 100 0 minecraft:dirt 32 >/dev/null
+ctl container 68 100 0 minecraft:stone 32 >/dev/null
+say "enderio filter 69 100 0 west extract allow minecraft:dirt"
+ctl wait 4
+k_confirm=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'extract filter allow' || true)
+echo "  $k_confirm"
+case "$k_confirm" in
+    "Conduit: west extract filter allow minecraft:dirt") ;;
+    *) fail "expected K's filter confirmation, got '$k_confirm'" ;;
+esac
+say "enderio config 69 100 0 west redstone always_active"
+say "enderio config 69 100 0 east insert on"
+for _ in $(seq 1 80); do
+    ctl wait 1
+    [ $(( $(count 70 100 0 minecraft:stone) + $(count 70 100 0 minecraft:dirt) )) -gt 0 ] && break
+done
+echo "  first arrival: target stone $(count 70 100 0 minecraft:stone), dirt $(count 70 100 0 minecraft:dirt); source stone $(count 68 100 0 minecraft:stone), dirt $(count 68 100 0 minecraft:dirt)"
+[ "$(count 70 100 0 minecraft:dirt)" = 32 ] \
+    || fail "K's first cycle did not land exactly 32 dirt"
+[ "$(count 70 100 0 minecraft:stone)" = 0 ] \
+    || fail "K's dirt filter moved stone"
+[ "$(count 68 100 0 minecraft:stone)" = 32 ] \
+    || fail "K's source lost its filtered-out stone"
+
+echo "== L: an insert deny-filter holds the dirt back at the destination =="
+block_at 72 0 minecraft:chest
+block_at 73 0 enderio:conduit
+block_at 74 0 minecraft:chest
+ctl wait 4
+ctl container 72 100 0 minecraft:dirt 32 >/dev/null
+ctl container 72 100 0 minecraft:stone 32 >/dev/null
+say "enderio filter 73 100 0 east insert deny minecraft:dirt"
+ctl wait 4
+l_confirm=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'insert filter deny' || true)
+echo "  $l_confirm"
+case "$l_confirm" in
+    "Conduit: east insert filter deny minecraft:dirt") ;;
+    *) fail "expected L's filter confirmation, got '$l_confirm'" ;;
+esac
+# Switching mode on a live list without clearing is refused.
+say "enderio filter 73 100 0 east insert allow minecraft:stone"
+ctl wait 4
+l_mode=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'clear it before switching mode' || true)
+echo "  mode switch reply: $l_mode"
+case "$l_mode" in
+    *"clear it before switching mode"*) ;;
+    *) fail "expected the mode-switch refusal, got '$l_mode'" ;;
+esac
+say "enderio config 73 100 0 west redstone always_active"
+say "enderio config 73 100 0 east insert on"
+for _ in $(seq 1 80); do
+    ctl wait 1
+    [ $(( $(count 74 100 0 minecraft:stone) + $(count 74 100 0 minecraft:dirt) )) -gt 0 ] && break
+done
+echo "  first arrival: target stone $(count 74 100 0 minecraft:stone), dirt $(count 74 100 0 minecraft:dirt); source stone $(count 72 100 0 minecraft:stone), dirt $(count 72 100 0 minecraft:dirt)"
+[ "$(count 74 100 0 minecraft:stone)" = 32 ] \
+    || fail "L's first cycle did not land exactly 32 stone past the insert filter"
+[ "$(count 74 100 0 minecraft:dirt)" = 0 ] \
+    || fail "L's insert filter let dirt through"
+[ "$(count 72 100 0 minecraft:dirt)" = 32 ] \
+    || fail "L's source lost its insert-filtered dirt"
+
 echo "== F: a broken conduit drops itself (the 26.3 loot condition shape) =="
 # 0.2.0 shipped the 1.21.1 plural `conditions` list, which 26.3 parses to false, so
 # a broken conduit dropped nothing. 26.3 wants the singular typed condition. A
@@ -443,6 +622,14 @@ jq -e '.drops["enderio:conduit"] >= 1' <<<"$break_reply" >/dev/null \
 ctl wait 4
 dropped=$(ctl entities 8 minecraft:item | jq '[.entities[] | select(.item.item == "enderio:conduit")] | length')
 echo "  enderio:conduit item entities: $dropped"
-[ "$dropped" -ge 1 ] || fail "no enderio:conduit item entity after breaking one"
+if [ "$dropped" -lt 1 ]; then
+    # The drop can land in the player's inventory instead of staying on the
+    # ground (measured 2026-12-11: `items_left_on_ground: 0` with
+    # `drops: {"enderio:conduit": 1}` in the same reply); either resting
+    # place proves the loot table dropped it.
+    held=$(ctl inventory | jq '[.. | objects | select(.item == "enderio:conduit") | .count] | add // 0')
+    echo "  enderio:conduit in player inventory: $held"
+    [ "$held" -ge 1 ] || fail "no enderio:conduit item entity or inventory stack after breaking one"
+fi
 
-echo "PASS: a conduit handed 5 stone from one chest to another only after its east side was set to insert and its west side's redstone control to always_active, its state showed both connections, a fresh conduit's never_active control extracted nothing, active_with_signal held the stone back until a redstone block supplied the signal and stopped again when it was removed, active_without_signal did the opposite, the basic conduit's first cycle moved exactly 32 items and the ender tier's exactly 64 (the jar-data rates), chests with no conduit / an unconfigured conduit / a full target moved nothing, and a broken conduit dropped itself"
+echo "PASS: a conduit handed 5 stone from one chest to another only after its east side was set to insert and its west side's redstone control to always_active, its state showed both connections, a fresh conduit's never_active control extracted nothing, active_with_signal held the stone back until a redstone block supplied the signal and stopped again when it was removed, active_without_signal did the opposite, the basic conduit's first cycle moved exactly 32 items and the ender tier's exactly 64 (the jar-data rates), chests with no conduit / an unconfigured conduit / a full target moved nothing, an unfiltered rig moved its first stack and then the dirt, an extract allow-filter stone landed exactly 32 stone / 0 dirt with dirt placed first and no dirt on later cycles, the mirror dirt filter moved the dirt instead, an insert deny-filter held dirt at the destination, bad filter side/direction/mode commands were refused before writing, and a broken conduit dropped itself"

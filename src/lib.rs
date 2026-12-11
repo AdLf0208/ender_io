@@ -9,7 +9,9 @@
 //! ticks, the basic tier this port places) to the network's inserting sides. Each side's extraction is
 //! gated by its own redstone control (`always_active`, `active_with_signal`,
 //! `active_without_signal`, or upstream's default `never_active`), read from the block's
-//! neighbour signal.
+//! neighbour signal. Each side also carries allow/deny item filter lists
+//! (upstream's extract/insert filter items, held per side here until the
+//! conduit screen lands), set by `/enderio filter`.
 //!
 //! The rules — the faces, the default configuration, the connection masks, the insert order and
 //! the cycle — live in [`runtime`], byte-identical to the retired `.hnmod` bundle's `runtime.rs`
@@ -21,7 +23,7 @@
 //! | a placed conduit has a block entity | [`Hooks::register`]: `block_entity_type("conduit")` |
 //! | its tick | [`support::ConduitPart`] (`block_entity_ticks`, `block_entity_tick`) |
 //! | the connections and the transfer | [`Hooks::level_tick_post`] → [`support::on_level_tick_post`] |
-//! | `/enderio info|config|tier` | [`Hooks::register_commands`], [`Hooks::run_mod_command`] |
+//! | `/enderio info|config|tier|filter` | [`Hooks::register_commands`], [`Hooks::run_mod_command`] |
 pub mod runtime;
 
 mod support;

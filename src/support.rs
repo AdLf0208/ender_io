@@ -25,9 +25,9 @@ use mod_api::{
 };
 
 use crate::runtime::{
-    ConduitConfig, ConduitTier, FACE_COUNT, FACE_NAMES, Face, Neighbour, Port, RedstoneControl,
-    Saved, TIER_ITEM, connection_bits, face_named, face_normal, insert_order, is_connected,
-    is_cycle_tick, ports,
+    ConduitConfig, ConduitTier, FACE_COUNT, FACE_NAMES, Face, FilterMode, ItemFilterList,
+    Neighbour, Port, RedstoneControl, Saved, SavedFilter, TIER_ITEM, connection_bits, face_named,
+    face_normal, insert_order, is_connected, is_cycle_tick, ports,
 };
 
 /// The conduit bundle block (and its item).
@@ -38,6 +38,10 @@ pub(crate) const USAGE_INFO: &str = "Usage: /enderio info <x> <y> <z>";
 pub(crate) const USAGE_CONFIG: &str =
     "Usage: /enderio config <x> <y> <z> <side> <insert|extract|round|redstone> <on|off|mode>";
 pub(crate) const USAGE_TIER: &str = "Usage: /enderio tier <x> <y> <z> <tier>";
+pub(crate) const USAGE_FILTER: &str =
+    "Usage: /enderio filter <x> <y> <z> <side> <extract|insert> <allow|deny> <item>";
+pub(crate) const USAGE_FILTER_CLEAR: &str =
+    "Usage: /enderio filter <x> <y> <z> <side> <extract|insert> clear";
 pub(crate) const NO_CONDUIT: &str = "No conduit there.";
 
 type Pos = [i32; 3];
@@ -83,6 +87,8 @@ fn read_config(nbt: &Compound) -> ConduitConfig {
         round_robin: int(nbt, "roundRobin").unwrap_or(0) != 0,
         extract_control: extract_controls(nbt),
         tier: tier_id(nbt),
+        extract_filters: saved_filters(nbt, "extractFilter"),
+        insert_filters: saved_filters(nbt, "insertFilter"),
     })
 }
 
@@ -110,6 +116,38 @@ fn extract_controls(nbt: &Compound) -> [i32; FACE_COUNT] {
     }
 }
 
+/// The six per-face filter lists saved under `<prefix>0`..`<prefix>5`, each
+/// the string `allow:<id>,<id>` or `deny:<id>,<id>`. Absent (a pre-filter
+/// world) or damaged text reads as the absent filter.
+fn saved_filters(nbt: &Compound, prefix: &str) -> [SavedFilter; FACE_COUNT] {
+    std::array::from_fn(|face| match tag(nbt, &format!("{prefix}{face}")) {
+        Some(Tag::String(text)) => parse_filter_text(&text.to_string_lossy()),
+        _ => SavedFilter::empty(),
+    })
+}
+
+/// One saved filter string (`allow:minecraft:stone`): the mode before the
+/// first colon (item ids keep their own colons), the ids comma-separated
+/// after it. Anything without that shape is the absent filter.
+fn parse_filter_text(text: &str) -> SavedFilter {
+    match text.split_once(':') {
+        Some((mode, rest)) if mode == "allow" || mode == "deny" => SavedFilter {
+            deny: mode == "deny",
+            items: rest
+                .split(',')
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect(),
+        },
+        _ => SavedFilter::empty(),
+    }
+}
+
+/// A filter list as its saved string.
+fn filter_text(list: &ItemFilterList) -> String {
+    format!("{}:{}", list.mode().name(), list.items().join(","))
+}
+
 fn write_config(nbt: &mut Compound, config: &ConduitConfig) {
     let saved = config.saved();
     put(nbt, "insert", Tag::Int(saved.insert));
@@ -121,6 +159,18 @@ fn write_config(nbt: &mut Compound, config: &ConduitConfig) {
         Tag::IntArray(saved.extract_control.to_vec()),
     );
     put(nbt, "tier", Tag::String(saved.tier.as_str().into()));
+    for (face, _) in FACE_NAMES.iter().enumerate() {
+        put(
+            nbt,
+            &format!("extractFilter{face}"),
+            Tag::String(filter_text(config.extract_filter(face)).as_str().into()),
+        );
+        put(
+            nbt,
+            &format!("insertFilter{face}"),
+            Tag::String(filter_text(config.insert_filter(face)).as_str().into()),
+        );
+    }
 }
 
 /// The faces a predicate picks, as `north,south`.
@@ -193,6 +243,48 @@ fn tier_set_line(tier: ConduitTier) -> String {
         "Conduit: tier now {} ({} per {} ticks)",
         tier.id, tier.transfer_rate, tier.ticks_per_cycle
     )
+}
+
+/// `/enderio info`'s filter line: every side's active extract/insert list,
+/// or one line saying no side filters.
+fn filters_line(config: &ConduitConfig) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (face, name) in FACE_NAMES.iter().enumerate() {
+        for (direction, list) in [
+            ("extract", config.extract_filter(face)),
+            ("insert", config.insert_filter(face)),
+        ] {
+            if list.is_active() {
+                parts.push(format!(
+                    "{}={}={}:{}",
+                    name,
+                    direction,
+                    list.mode().name(),
+                    list.items().join("+")
+                ));
+            }
+        }
+    }
+    if parts.is_empty() {
+        "Conduit: filters none".to_string()
+    } else {
+        format!("Conduit: filters {}", parts.join(" "))
+    }
+}
+
+/// `/enderio filter`'s confirmation for an add.
+fn filter_set_line(face: Face, direction: &str, mode: FilterMode, item_id: &str) -> String {
+    format!(
+        "Conduit: {} {direction} filter {} {}",
+        FACE_NAMES[face],
+        mode.name(),
+        item_id
+    )
+}
+
+/// `/enderio filter`'s confirmation for a clear.
+fn filter_cleared_line(face: Face, direction: &str) -> String {
+    format!("Conduit: {} {direction} filter cleared", FACE_NAMES[face])
 }
 
 /// One `/enderio config` write, parsed before the conduit is touched so a typo cannot leave a
@@ -527,10 +619,39 @@ fn tick_network(
             let Some(to) = inventory(host, level, to_pos, to_face) else {
                 continue;
             };
+            let Some(dest_config) = config_at(host, level, insert[index].conduit, conduit) else {
+                continue;
+            };
+            // Both filters judge every kind: the source side's extract list
+            // and this destination side's insert list (upstream
+            // `ItemConduitTicker` tests EXTRACT then INSERT per path). The
+            // kinds the source holds now are mapped to their ids once, so
+            // the move's predicate stays the runtime's tested one.
+            let mut accepted: std::collections::HashMap<mod_api::ItemKey, bool> =
+                std::collections::HashMap::new();
+            for slot in 0..from.size(host) {
+                if let Some(resource) = from.resource(host, slot) {
+                    let key = resource.item();
+                    accepted.entry(key).or_insert_with(|| {
+                        let id = key.id(host);
+                        source_config.accepts_extract(source.face, &id)
+                            && dest_config.accepts_insert(insert[index].face, &id)
+                    });
+                }
+            }
             // The capability's own move, in a transaction: an item the target refuses stays in
             // its slot and the next destination gets what is left of the cycle's budget.
             let went = host
-                .transaction(|host, tx| move_resources(host, &from, &to, |_| true, budget, tx))
+                .transaction(|host, tx| {
+                    move_resources(
+                        host,
+                        &from,
+                        &to,
+                        |resource| accepted.get(&resource.item()).copied().unwrap_or(false),
+                        budget,
+                        tx,
+                    )
+                })
                 .unwrap_or(0);
             budget -= went.min(budget);
         }
@@ -593,6 +714,14 @@ pub(crate) fn declare_commands(commands: &mut Vec<Command>) {
     ));
     commands.push(Command::op("enderio info <pos:block_pos>", 2));
     commands.push(Command::op("enderio tier <pos:block_pos> <tier:word>", 2));
+    commands.push(Command::op(
+        "enderio filter <pos:block_pos> <side:word> <direction:word> <mode:word> <item:item>",
+        2,
+    ));
+    commands.push(Command::op(
+        "enderio filter <pos:block_pos> <side:word> <direction:word> clear",
+        2,
+    ));
 }
 
 /// The level a command runs in, after `execute in`.
@@ -613,12 +742,13 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
     let Some(action) = words.get(1).copied() else {
         return Flow::Continue;
     };
-    if !matches!(action, "info" | "config" | "tier") {
+    if !matches!(action, "info" | "config" | "tier" | "filter") {
         return Flow::Continue;
     }
     let usage = match action {
         "info" => USAGE_INFO,
         "tier" => USAGE_TIER,
+        "filter" => USAGE_FILTER,
         _ => USAGE_CONFIG,
     };
     let Some(CommandArgumentValue::BlockPos(pos)) = invocation.argument("pos") else {
@@ -658,6 +788,7 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
         );
         feedback(host, &redstone_line(&config));
         feedback(host, &tier_line(&config));
+        feedback(host, &filters_line(&config));
         return Flow::Cancel;
     }
     if action == "tier" {
@@ -692,6 +823,137 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
             return Flow::Cancel;
         }
         feedback(host, &tier_set_line(tier));
+        return Flow::Cancel;
+    }
+    if action == "filter" {
+        // Every word is parsed (and the item resolved) before the conduit is
+        // looked up, so a typo cannot leave a half-applied write — the same
+        // rule `config` and `tier` follow. An item id the registry does not
+        // hold never reaches here: the typed `item` argument refuses it.
+        let Some(CommandArgumentValue::String(side)) = invocation.argument("side") else {
+            feedback(host, USAGE_FILTER);
+            return Flow::Cancel;
+        };
+        let Some(CommandArgumentValue::String(direction)) = invocation.argument("direction") else {
+            feedback(host, USAGE_FILTER);
+            return Flow::Cancel;
+        };
+        let Some(face) = face_named(&side.to_lowercase()) else {
+            feedback(
+                host,
+                &format!("Unknown side '{side}': down, up, north, south, west or east."),
+            );
+            return Flow::Cancel;
+        };
+        let direction = direction.to_lowercase();
+        if !matches!(direction.as_str(), "extract" | "insert") {
+            feedback(
+                host,
+                &format!("Unknown filter direction '{direction}': extract or insert."),
+            );
+            return Flow::Cancel;
+        }
+        // `clear` is its own usage (no item, no mode argument): the word
+        // arrives as the third literal. Allow/deny arrive as the mode word
+        // of the item usage.
+        let clear_literal = words
+            .get(2)
+            .is_some_and(|word| word.eq_ignore_ascii_case("clear"));
+        let mode_text = match invocation.argument("mode") {
+            Some(CommandArgumentValue::String(mode)) => mode.clone(),
+            _ if clear_literal => "clear".to_string(),
+            _ => {
+                feedback(host, USAGE_FILTER_CLEAR);
+                return Flow::Cancel;
+            }
+        };
+        let clear = mode_text.eq_ignore_ascii_case("clear");
+        let mode = if clear {
+            None
+        } else if let Some(mode) = FilterMode::named(&mode_text) {
+            Some(mode)
+        } else {
+            feedback(
+                host,
+                &format!("Unknown filter mode '{mode_text}': allow, deny or clear."),
+            );
+            return Flow::Cancel;
+        };
+        let item_id = if clear {
+            None
+        } else {
+            match invocation.argument("item") {
+                Some(CommandArgumentValue::Item(stack)) => Some(stack.item().id(host)),
+                _ => {
+                    feedback(host, USAGE_FILTER);
+                    return Flow::Cancel;
+                }
+            }
+        };
+        let Some(entity) = conduit_at(host, level, pos, conduit) else {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        };
+        let Some(mut data) = entity.data(host) else {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        };
+        let config = read_config(&data);
+        let current = if direction == "extract" {
+            config.extract_filter(face).clone()
+        } else {
+            config.insert_filter(face).clone()
+        };
+        let (next, confirmation) = match (mode, &item_id) {
+            (None, _) => (ItemFilterList::EMPTY, filter_cleared_line(face, &direction)),
+            (Some(mode), Some(item_id)) => {
+                if current.is_active() && current.mode() != mode {
+                    feedback(
+                        host,
+                        &format!(
+                            "That side's {direction} filter is a {} list of {} item(s): \
+                             clear it before switching mode.",
+                            current.mode().name(),
+                            current.items().len()
+                        ),
+                    );
+                    return Flow::Cancel;
+                }
+                let base = if current.mode() == mode {
+                    current.clone()
+                } else {
+                    ItemFilterList::new(mode, Vec::new())
+                };
+                match base.with_item(item_id) {
+                    Some(list) => (list, filter_set_line(face, &direction, mode, item_id)),
+                    None => {
+                        feedback(
+                            host,
+                            &format!(
+                                "That filter list is full ({} items).",
+                                crate::runtime::MAX_FILTER_ITEMS
+                            ),
+                        );
+                        return Flow::Cancel;
+                    }
+                }
+            }
+            _ => {
+                feedback(host, USAGE_FILTER);
+                return Flow::Cancel;
+            }
+        };
+        let config = if direction == "extract" {
+            config.with_extract_filter(face, next)
+        } else {
+            config.with_insert_filter(face, next)
+        };
+        write_config(&mut data, &config);
+        if entity.replace_data(host, data).is_err() {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        }
+        feedback(host, &confirmation);
         return Flow::Cancel;
     }
     let Some(CommandArgumentValue::String(side)) = invocation.argument("side") else {
@@ -780,7 +1042,7 @@ mod tests {
     fn the_conduit_commands_are_operator_only() {
         let mut commands = Vec::new();
         declare_commands(&mut commands);
-        assert_eq!(commands.len(), 3, "config, info and tier");
+        assert_eq!(commands.len(), 5, "config, info, tier and filter x2");
         for command in &commands {
             assert!(
                 command.usage.starts_with("enderio "),
@@ -850,6 +1112,61 @@ mod tests {
         assert_eq!(
             tag(&nbt, "tier"),
             Some(&Tag::String("enderio:ender_item".into()))
+        );
+    }
+
+    #[test]
+    fn the_filter_lists_round_trip_through_the_saved_compound() {
+        let config = ConduitConfig::new()
+            .with_extract_filter(
+                WEST,
+                ItemFilterList::new(FilterMode::Allow, vec!["minecraft:stone".to_string()]),
+            )
+            .with_insert_filter(
+                EAST,
+                ItemFilterList::new(
+                    FilterMode::Deny,
+                    vec!["minecraft:dirt".to_string(), "minecraft:gravel".to_string()],
+                ),
+            );
+        let mut nbt = Compound::new();
+        write_config(&mut nbt, &config);
+        assert_eq!(read_config(&nbt), config);
+        // Face order west=4, east=5; the saved text is mode:ids.
+        assert_eq!(
+            tag(&nbt, "extractFilter4"),
+            Some(&Tag::String("allow:minecraft:stone".into()))
+        );
+        assert_eq!(
+            tag(&nbt, "insertFilter5"),
+            Some(&Tag::String("deny:minecraft:dirt,minecraft:gravel".into()))
+        );
+        // A damaged string is the absent filter, never a crash or a trap.
+        let mut damaged = Compound::new();
+        put(&mut damaged, "extractFilter4", Tag::String("bogus".into()));
+        assert_eq!(read_config(&damaged), ConduitConfig::new());
+        // The info line names active lists, or says none.
+        assert_eq!(filters_line(&ConduitConfig::new()), "Conduit: filters none");
+        assert_eq!(
+            filters_line(&config),
+            "Conduit: filters west=extract=allow:minecraft:stone \
+             east=insert=deny:minecraft:dirt+minecraft:gravel"
+        );
+        assert_eq!(
+            filter_set_line(WEST, "extract", FilterMode::Allow, "minecraft:stone"),
+            "Conduit: west extract filter allow minecraft:stone"
+        );
+        assert_eq!(
+            filter_cleared_line(WEST, "extract"),
+            "Conduit: west extract filter cleared"
+        );
+        assert_eq!(
+            USAGE_FILTER,
+            "Usage: /enderio filter <x> <y> <z> <side> <extract|insert> <allow|deny> <item>"
+        );
+        assert_eq!(
+            USAGE_FILTER_CLEAR,
+            "Usage: /enderio filter <x> <y> <z> <side> <extract|insert> clear"
         );
     }
 
