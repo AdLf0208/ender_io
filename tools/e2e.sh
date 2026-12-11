@@ -38,11 +38,17 @@
 #     later cycles move no dirt; bad side/mode/item refused before any write;
 #  K  the mirror rig (68/69/70), extract allow-filter dirt: 32 dirt / 0 stone;
 #  L  chest (72) - conduit (73) - chest (74), insert deny-filter dirt: the
-#     stone moves and the dirt stays; a mode switch without clear is refused.
+#     stone moves and the dirt stays; a mode switch without clear is refused;
+#  M  chest (76) - conduit (77) - chest (78), extract channel red vs insert
+#     channel green (the default): 0 stone moves in 3 cycles (parsed counts
+#     unchanged); bad side/direction/color refused pre-write; setting the
+#     insert channel red delivers the same source's 5 stone;
+#  N  chest (82) - conduit (83) - chest (84), green/green control (both
+#     defaults): the 5 stone moves.
 #
-# SELFTEST=1 inverts J's dirt assertion (the target must hold 32 dirt), so
-# the scenario must FAIL after the tier and redstone legs; that proves the
-# check can fail.
+# SELFTEST=1 inverts M's mismatch assertion (the target must hold 5 stone),
+# so the scenario must FAIL after the tier, filter and redstone legs; that
+# proves the check can fail.
 #
 # FORMAT (2026-11-18): the port is one flat SDK package, so the code and the
 # content travel together — there is no `--dev-mod` folder, no embedded content
@@ -138,8 +144,8 @@ launch() {
 }
 
 # A stone floor at y=99 in the End with clear air above, the player on it. The
-# fill reaches x=64 so the redstone sections' chunks (x 40..50) and the tier
-# rig (x 56..58) are loaded.
+# fill reaches x=88 so the redstone sections' chunks (x 40..50), the tier
+# rig (x 56..58) and the dye-channel rigs (x 76..84) are loaded.
 arena() {
     ctl command "execute in minecraft:the_end run tp @s 0.5 100 3.5"
     local loaded=false
@@ -151,8 +157,8 @@ arena() {
         fi
     done
     [ "$loaded" = true ] || fail "the End arena chunk never loaded"
-    ctl command "execute in minecraft:the_end run fill -8 99 -8 80 99 8 minecraft:stone"
-    ctl command "execute in minecraft:the_end run fill -8 100 -8 80 108 8 minecraft:air"
+    ctl command "execute in minecraft:the_end run fill -8 99 -8 88 99 8 minecraft:stone"
+    ctl command "execute in minecraft:the_end run fill -8 100 -8 88 108 8 minecraft:air"
     ctl command "execute in minecraft:the_end run kill @e[type=!player]"
     ctl wait 20
 }
@@ -526,11 +532,6 @@ ctl wait 45
 echo "  after another cycle: target stone $(count 66 100 0 minecraft:stone), dirt $(count 66 100 0 minecraft:dirt)"
 [ "$(count 66 100 0 minecraft:dirt)" = 0 ] \
     || fail "J's filter leaked dirt on a later cycle"
-if [ "$SELFTEST" = 1 ]; then
-    echo "(selftest: asserting J's target holds 32 dirt)"
-    [ "$(count 66 100 0 minecraft:dirt)" = 32 ] \
-        || fail "SELFTEST: the filtered target holds no dirt (0), so the check is alive"
-fi
 
 echo "== K: the mirror rig, filtered to dirt, moves the dirt instead =="
 block_at 68 0 minecraft:chest
@@ -599,6 +600,114 @@ echo "  first arrival: target stone $(count 74 100 0 minecraft:stone), dirt $(co
 [ "$(count 72 100 0 minecraft:dirt)" = 32 ] \
     || fail "L's source lost its insert-filtered dirt"
 
+echo "== M: a mismatched dye channel moves nothing; matching it moves the 5 stone =="
+block_at 76 0 minecraft:chest
+block_at 77 0 enderio:conduit
+block_at 78 0 minecraft:chest
+ctl wait 4
+ctl container 76 100 0 minecraft:stone 5 >/dev/null
+# Bad channel commands are refused before anything is written.
+say "enderio channel 77 100 0 sideways extract red"
+ctl wait 4
+bad_side=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown side' || true)
+echo "  bad side reply: $bad_side"
+case "$bad_side" in
+    "Unknown side 'sideways': down, up, north, south, west or east.") ;;
+    *) fail "expected the side refusal, got '$bad_side'" ;;
+esac
+say "enderio channel 77 100 0 west bogus red"
+ctl wait 4
+bad_dir=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown channel direction' || true)
+echo "  bad direction reply: $bad_dir"
+case "$bad_dir" in
+    "Unknown channel direction 'bogus': extract or insert.") ;;
+    *) fail "expected the direction refusal, got '$bad_dir'" ;;
+esac
+say "enderio channel 77 100 0 west extract puce"
+ctl wait 4
+bad_color=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown channel color' || true)
+echo "  bad color reply: $bad_color"
+case "$bad_color" in
+    "Unknown channel color 'puce': white, orange, magenta, light_blue, yellow, lime, pink, gray, light_gray, cyan, purple, blue, brown, green, red or black.") ;;
+    *) fail "expected the color refusal, got '$bad_color'" ;;
+esac
+say "enderio info 77 100 0"
+ctl wait 4
+m_channels=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: channels' || true)
+echo "  $m_channels"
+case "$m_channels" in
+    "Conduit: channels green on every side") ;;
+    *) fail "a refused channel command wrote something: '$m_channels'" ;;
+esac
+say "enderio config 77 100 0 west redstone always_active"
+say "enderio config 77 100 0 east insert on"
+say "enderio channel 77 100 0 west extract red"
+ctl wait 4
+m_confirm=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'extract channel now' || true)
+echo "  $m_confirm"
+case "$m_confirm" in
+    "Conduit: west extract channel now red") ;;
+    *) fail "expected the channel confirmation, got '$m_confirm'" ;;
+esac
+say "enderio info 77 100 0"
+ctl wait 4
+m_channels=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: channels' || true)
+echo "  $m_channels"
+case "$m_channels" in
+    "Conduit: channels west=extract:red") ;;
+    *) fail "expected the info channel line, got '$m_channels'" ;;
+esac
+# Extract red vs insert green (the default): three cycles (65 ticks is at
+# least three 20-tick cycles at any phase) move nothing.
+ctl wait 65
+echo "  mismatched (3 cycles): source $(count 76 100 0 minecraft:stone), target $(count 78 100 0 minecraft:stone)"
+[ "$(count 76 100 0 minecraft:stone)" = 5 ] \
+    || fail "M's mismatched channel moved stone out of the source"
+[ "$(count 78 100 0 minecraft:stone)" = 0 ] \
+    || fail "M's mismatched channel delivered stone to the target"
+if [ "$SELFTEST" = 1 ]; then
+    echo "(selftest: asserting the mismatched target holds 5 stone)"
+    [ "$(count 78 100 0 minecraft:stone)" = 5 ] \
+        || fail "SELFTEST: the mismatched target holds no stone (0), so the check is alive"
+fi
+say "enderio channel 77 100 0 east insert red"
+ctl wait 4
+m_confirm2=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'insert channel now' || true)
+echo "  $m_confirm2"
+case "$m_confirm2" in
+    "Conduit: east insert channel now red") ;;
+    *) fail "expected the insert-channel confirmation, got '$m_confirm2'" ;;
+esac
+ctl wait 45
+echo "  matched red/red: source $(count 76 100 0 minecraft:stone), target $(count 78 100 0 minecraft:stone)"
+[ "$(count 76 100 0 minecraft:stone)" = 0 ] \
+    || fail "M's source still holds stone after the channels matched"
+[ "$(count 78 100 0 minecraft:stone)" = 5 ] \
+    || fail "M's matched red/red channel did not deliver the 5 stone"
+
+echo "== N: the green/green control (both defaults) moves its 5 stone =="
+block_at 82 0 minecraft:chest
+block_at 83 0 enderio:conduit
+block_at 84 0 minecraft:chest
+ctl wait 4
+ctl container 82 100 0 minecraft:stone 5 >/dev/null
+say "enderio info 83 100 0"
+ctl wait 4
+n_channels=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: channels' || true)
+echo "  $n_channels"
+case "$n_channels" in
+    "Conduit: channels green on every side") ;;
+    *) fail "expected the default channels line, got '$n_channels'" ;;
+esac
+say "enderio config 83 100 0 west redstone always_active"
+say "enderio config 83 100 0 east insert on"
+ctl wait 45
+echo "  green/green: source $(count 82 100 0 minecraft:stone), target $(count 84 100 0 minecraft:stone)"
+[ "$(count 82 100 0 minecraft:stone)" = 0 ] \
+    || fail "N's green/green source still holds stone"
+[ "$(count 84 100 0 minecraft:stone)" = 5 ] \
+    || fail "N's green/green control did not deliver the 5 stone"
+
 echo "== F: a broken conduit drops itself (the 26.3 loot condition shape) =="
 # 0.2.0 shipped the 1.21.1 plural `conditions` list, which 26.3 parses to false, so
 # a broken conduit dropped nothing. 26.3 wants the singular typed condition. A
@@ -632,4 +741,4 @@ if [ "$dropped" -lt 1 ]; then
     [ "$held" -ge 1 ] || fail "no enderio:conduit item entity or inventory stack after breaking one"
 fi
 
-echo "PASS: a conduit handed 5 stone from one chest to another only after its east side was set to insert and its west side's redstone control to always_active, its state showed both connections, a fresh conduit's never_active control extracted nothing, active_with_signal held the stone back until a redstone block supplied the signal and stopped again when it was removed, active_without_signal did the opposite, the basic conduit's first cycle moved exactly 32 items and the ender tier's exactly 64 (the jar-data rates), chests with no conduit / an unconfigured conduit / a full target moved nothing, an unfiltered rig moved its first stack and then the dirt, an extract allow-filter stone landed exactly 32 stone / 0 dirt with dirt placed first and no dirt on later cycles, the mirror dirt filter moved the dirt instead, an insert deny-filter held dirt at the destination, bad filter side/direction/mode commands were refused before writing, and a broken conduit dropped itself"
+echo "PASS: a conduit handed 5 stone from one chest to another only after its east side was set to insert and its west side's redstone control to always_active, its state showed both connections, a fresh conduit's never_active control extracted nothing, active_with_signal held the stone back until a redstone block supplied the signal and stopped again when it was removed, active_without_signal did the opposite, the basic conduit's first cycle moved exactly 32 items and the ender tier's exactly 64 (the jar-data rates), chests with no conduit / an unconfigured conduit / a full target moved nothing, an unfiltered rig moved its first stack and then the dirt, an extract allow-filter stone landed exactly 32 stone / 0 dirt with dirt placed first and no dirt on later cycles, the mirror dirt filter moved the dirt instead, an insert deny-filter held dirt at the destination, bad filter side/direction/mode commands were refused before writing, extract red vs insert green moved 0 stone in 3 cycles until the insert channel was set red and the 5 stone arrived, the green/green control moved its 5 stone, bad channel side/direction/color commands were refused before writing, and a broken conduit dropped itself"

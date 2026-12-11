@@ -205,6 +205,142 @@ impl RedstoneControl {
     }
 }
 
+/// One dye channel a conduit side extracts or inserts on: vanilla
+/// `DyeColor`, whose sixteen values upstream's item conduit uses as its
+/// per-side channels (`ItemConduitConnectionConfig` in upstream).
+///
+/// The order and ids are vanilla `DyeColor`'s (`WHITE` 0 … `BLACK` 15);
+/// the serialized names are the lowercase enum names its codec writes.
+/// Upstream's default is [`DyeChannel::Green`] for both directions
+/// (`ItemConduitConnectionConfig.DEFAULT`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum DyeChannel {
+    White,
+    Orange,
+    Magenta,
+    LightBlue,
+    Yellow,
+    Lime,
+    Pink,
+    Gray,
+    LightGray,
+    Cyan,
+    Purple,
+    Blue,
+    Brown,
+    /// Upstream's `DEFAULT` channel for both insert and extract.
+    #[default]
+    Green,
+    Red,
+    Black,
+}
+
+/// Every dye channel, in vanilla `DyeColor` order.
+pub const DYE_CHANNELS: [DyeChannel; 16] = [
+    DyeChannel::White,
+    DyeChannel::Orange,
+    DyeChannel::Magenta,
+    DyeChannel::LightBlue,
+    DyeChannel::Yellow,
+    DyeChannel::Lime,
+    DyeChannel::Pink,
+    DyeChannel::Gray,
+    DyeChannel::LightGray,
+    DyeChannel::Cyan,
+    DyeChannel::Purple,
+    DyeChannel::Blue,
+    DyeChannel::Brown,
+    DyeChannel::Green,
+    DyeChannel::Red,
+    DyeChannel::Black,
+];
+
+impl DyeChannel {
+    /// The channel's vanilla id, as the block entity saves it.
+    pub fn saved(self) -> i32 {
+        match self {
+            DyeChannel::White => 0,
+            DyeChannel::Orange => 1,
+            DyeChannel::Magenta => 2,
+            DyeChannel::LightBlue => 3,
+            DyeChannel::Yellow => 4,
+            DyeChannel::Lime => 5,
+            DyeChannel::Pink => 6,
+            DyeChannel::Gray => 7,
+            DyeChannel::LightGray => 8,
+            DyeChannel::Cyan => 9,
+            DyeChannel::Purple => 10,
+            DyeChannel::Blue => 11,
+            DyeChannel::Brown => 12,
+            DyeChannel::Green => 13,
+            DyeChannel::Red => 14,
+            DyeChannel::Black => 15,
+        }
+    }
+
+    /// The channel a saved id names; anything outside 0..=15 reads as
+    /// [`DyeChannel::Green`], upstream's default channel.
+    pub fn from_saved(id: i32) -> Self {
+        match id {
+            0 => DyeChannel::White,
+            1 => DyeChannel::Orange,
+            2 => DyeChannel::Magenta,
+            3 => DyeChannel::LightBlue,
+            4 => DyeChannel::Yellow,
+            5 => DyeChannel::Lime,
+            6 => DyeChannel::Pink,
+            7 => DyeChannel::Gray,
+            8 => DyeChannel::LightGray,
+            9 => DyeChannel::Cyan,
+            10 => DyeChannel::Purple,
+            11 => DyeChannel::Blue,
+            12 => DyeChannel::Brown,
+            14 => DyeChannel::Red,
+            15 => DyeChannel::Black,
+            _ => DyeChannel::Green,
+        }
+    }
+
+    /// The channel's serialized name: vanilla's lowercase enum name.
+    pub fn name(self) -> &'static str {
+        match self {
+            DyeChannel::White => "white",
+            DyeChannel::Orange => "orange",
+            DyeChannel::Magenta => "magenta",
+            DyeChannel::LightBlue => "light_blue",
+            DyeChannel::Yellow => "yellow",
+            DyeChannel::Lime => "lime",
+            DyeChannel::Pink => "pink",
+            DyeChannel::Gray => "gray",
+            DyeChannel::LightGray => "light_gray",
+            DyeChannel::Cyan => "cyan",
+            DyeChannel::Purple => "purple",
+            DyeChannel::Blue => "blue",
+            DyeChannel::Brown => "brown",
+            DyeChannel::Green => "green",
+            DyeChannel::Red => "red",
+            DyeChannel::Black => "black",
+        }
+    }
+
+    /// The channel a name sets (its serialized name, any case).
+    pub fn named(text: &str) -> Option<Self> {
+        let lower = text.to_lowercase();
+        DYE_CHANNELS
+            .into_iter()
+            .find(|channel| channel.name() == lower)
+    }
+}
+
+/// Whether an extract side on `extract` may deliver to an insert side on
+/// `insert`: upstream ticks a network per channel and only pairs sides
+/// sharing one (`ItemConduitTicker.tickChannel` over
+/// `network.allChannels()`; `ConduitNetworkImpl` links insert paths only
+/// between matching extract/insert channels).
+pub fn channels_match(extract: DyeChannel, insert: DyeChannel) -> bool {
+    extract == insert
+}
+
 /// How many item ids one filter list holds at most: the largest upstream
 /// filter menu's slot count (BIG / BIG_ADVANCED, 4 rows of 9;
 /// `EnderItemFilterItem.Type` in upstream).
@@ -418,6 +554,10 @@ pub struct ConduitConfig {
     extract_filters: [ItemFilterList; FACE_COUNT],
     /// Each face's insertion filter, in face order.
     insert_filters: [ItemFilterList; FACE_COUNT],
+    /// The channel each face extracts on, in face order (default green).
+    extract_channels: [DyeChannel; FACE_COUNT],
+    /// The channel each face inserts on, in face order (default green).
+    insert_channels: [DyeChannel; FACE_COUNT],
 }
 
 impl Default for ConduitConfig {
@@ -443,6 +583,8 @@ impl ConduitConfig {
             tier: TIER_ITEM,
             extract_filters: empty_filters(),
             insert_filters: empty_filters(),
+            extract_channels: [DyeChannel::Green; FACE_COUNT],
+            insert_channels: [DyeChannel::Green; FACE_COUNT],
         }
     }
 
@@ -559,6 +701,40 @@ impl ConduitConfig {
         self
     }
 
+    /// The channel `face` extracts on (green for a face past the six).
+    pub fn extract_channel(&self, face: Face) -> DyeChannel {
+        if face < FACE_COUNT {
+            self.extract_channels[face]
+        } else {
+            DyeChannel::Green
+        }
+    }
+
+    /// The channel `face` inserts on (green for a face past the six).
+    pub fn insert_channel(&self, face: Face) -> DyeChannel {
+        if face < FACE_COUNT {
+            self.insert_channels[face]
+        } else {
+            DyeChannel::Green
+        }
+    }
+
+    /// `face` extracting on `channel`.
+    pub fn with_extract_channel(mut self, face: Face, channel: DyeChannel) -> Self {
+        if face < FACE_COUNT {
+            self.extract_channels[face] = channel;
+        }
+        self
+    }
+
+    /// `face` inserting on `channel`.
+    pub fn with_insert_channel(mut self, face: Face, channel: DyeChannel) -> Self {
+        if face < FACE_COUNT {
+            self.insert_channels[face] = channel;
+        }
+        self
+    }
+
     /// The configuration as the block entity saves it (upstream keeps each
     /// side's connection config in its node data).
     pub fn saved(&self) -> Saved {
@@ -570,6 +746,8 @@ impl ConduitConfig {
             tier: self.tier.id.to_string(),
             extract_filters: std::array::from_fn(|face| saved_filter(&self.extract_filters[face])),
             insert_filters: std::array::from_fn(|face| saved_filter(&self.insert_filters[face])),
+            extract_channels: std::array::from_fn(|face| self.extract_channels[face].saved()),
+            insert_channels: std::array::from_fn(|face| self.insert_channels[face].saved()),
         }
     }
 
@@ -604,6 +782,12 @@ impl ConduitConfig {
                     filter_mode_of(&saved.insert_filters[face]),
                     saved.insert_filters[face].items.clone(),
                 )
+            }),
+            extract_channels: std::array::from_fn(|face| {
+                DyeChannel::from_saved(saved.extract_channels[face])
+            }),
+            insert_channels: std::array::from_fn(|face| {
+                DyeChannel::from_saved(saved.insert_channels[face])
             }),
         }
     }
@@ -644,6 +828,10 @@ pub struct Saved {
     pub extract_filters: [SavedFilter; FACE_COUNT],
     /// Each face's insertion filter, in face order.
     pub insert_filters: [SavedFilter; FACE_COUNT],
+    /// The saved extract-channel ids of the six faces, in face order.
+    pub extract_channels: [i32; FACE_COUNT],
+    /// The saved insert-channel ids of the six faces, in face order.
+    pub insert_channels: [i32; FACE_COUNT],
 }
 
 /// A filter list as saved: its mode as a deny flag and its item ids.
@@ -684,6 +872,10 @@ pub struct Port {
     pub face: Face,
     pub insert: bool,
     pub extract: bool,
+    /// The channel this side extracts on.
+    pub extract_channel: DyeChannel,
+    /// The channel this side inserts on.
+    pub insert_channel: DyeChannel,
 }
 
 /// The connected sides of a conduit, in face order, with their flags. `extract` is the side's
@@ -696,6 +888,8 @@ pub fn ports(bits: u8, config: &ConduitConfig) -> Vec<Port> {
             face,
             insert: config.insert(face),
             extract: config.extract(face),
+            extract_channel: config.extract_channel(face),
+            insert_channel: config.insert_channel(face),
         })
         .collect()
 }
@@ -786,6 +980,8 @@ mod tests {
                 tier: TIER_ITEM.id.to_string(),
                 extract_filters: std::array::from_fn(|_| SavedFilter::empty()),
                 insert_filters: std::array::from_fn(|_| SavedFilter::empty()),
+                extract_channels: [DyeChannel::Green.saved(); FACE_COUNT],
+                insert_channels: [DyeChannel::Green.saved(); FACE_COUNT],
             }),
             ConduitConfig::new()
         );
@@ -798,6 +994,8 @@ mod tests {
                 tier: TIER_ITEM.id.to_string(),
                 extract_filters: std::array::from_fn(|_| SavedFilter::empty()),
                 insert_filters: std::array::from_fn(|_| SavedFilter::empty()),
+                extract_channels: [DyeChannel::Green.saved(); FACE_COUNT],
+                insert_channels: [DyeChannel::Green.saved(); FACE_COUNT],
             }),
             ConduitConfig::new()
         );
@@ -969,11 +1167,15 @@ mod tests {
                     face: DOWN,
                     insert: false,
                     extract: false,
+                    extract_channel: DyeChannel::Green,
+                    insert_channel: DyeChannel::Green,
                 },
                 Port {
                     face: UP,
                     insert: true,
                     extract: true,
+                    extract_channel: DyeChannel::Green,
+                    insert_channel: DyeChannel::Green,
                 },
             ]
         );
@@ -986,6 +1188,8 @@ mod tests {
                 face,
                 insert: true,
                 extract: false,
+                extract_channel: DyeChannel::Green,
+                insert_channel: DyeChannel::Green,
             })
             .collect()
     }
@@ -1001,11 +1205,15 @@ mod tests {
                 face: NORTH,
                 insert: false,
                 extract: true,
+                extract_channel: DyeChannel::Green,
+                insert_channel: DyeChannel::Green,
             },
             Port {
                 face: SOUTH,
                 insert: true,
                 extract: false,
+                extract_channel: DyeChannel::Green,
+                insert_channel: DyeChannel::Green,
             },
         ];
         assert_eq!(insert_order(&mixed, 0, false), vec![1]);
@@ -1219,5 +1427,103 @@ mod tests {
         assert_eq!(FilterMode::Deny.saved(), 1);
         assert_eq!(FilterMode::from_saved(1), FilterMode::Deny);
         assert_eq!(FilterMode::from_saved(9), FilterMode::Allow);
+    }
+
+    #[test]
+    fn dye_channels_keep_vanillas_ids_names_and_green_default() {
+        // Vanilla `DyeColor` ids/names; upstream `DEFAULT` is green both ways
+        // (`ItemConduitConnectionConfig.java:25-26`).
+        let expected = [
+            (DyeChannel::White, 0, "white"),
+            (DyeChannel::Orange, 1, "orange"),
+            (DyeChannel::Magenta, 2, "magenta"),
+            (DyeChannel::LightBlue, 3, "light_blue"),
+            (DyeChannel::Yellow, 4, "yellow"),
+            (DyeChannel::Lime, 5, "lime"),
+            (DyeChannel::Pink, 6, "pink"),
+            (DyeChannel::Gray, 7, "gray"),
+            (DyeChannel::LightGray, 8, "light_gray"),
+            (DyeChannel::Cyan, 9, "cyan"),
+            (DyeChannel::Purple, 10, "purple"),
+            (DyeChannel::Blue, 11, "blue"),
+            (DyeChannel::Brown, 12, "brown"),
+            (DyeChannel::Green, 13, "green"),
+            (DyeChannel::Red, 14, "red"),
+            (DyeChannel::Black, 15, "black"),
+        ];
+        assert_eq!(DYE_CHANNELS.len(), 16);
+        for (index, (channel, id, name)) in expected.iter().enumerate() {
+            assert_eq!(DYE_CHANNELS[index], *channel, "{name}");
+            assert_eq!(channel.saved(), *id, "{name}");
+            assert_eq!(channel.name(), *name);
+            assert_eq!(DyeChannel::from_saved(*id), *channel);
+            assert_eq!(DyeChannel::named(name), Some(*channel));
+        }
+        assert_eq!(DyeChannel::default(), DyeChannel::Green);
+        let fresh = ConduitConfig::new();
+        for face in 0..FACE_COUNT {
+            assert_eq!(fresh.extract_channel(face), DyeChannel::Green);
+            assert_eq!(fresh.insert_channel(face), DyeChannel::Green);
+        }
+        // A damaged id reads as the default; an unknown word is no channel.
+        assert_eq!(DyeChannel::from_saved(16), DyeChannel::Green);
+        assert_eq!(DyeChannel::from_saved(-1), DyeChannel::Green);
+        assert_eq!(DyeChannel::named("puce"), None);
+        assert_eq!(DyeChannel::named(""), None);
+        assert_eq!(DyeChannel::named("RED"), Some(DyeChannel::Red));
+    }
+
+    #[test]
+    fn a_mismatched_channel_moves_nothing() {
+        // Upstream pairs an extract side only with insert sides on its own
+        // channel (`ConduitNetworkImpl.java:440,456`; ticker per channel
+        // `ItemConduitTicker.java:38-45`). Red extract vs green insert must
+        // not deliver; matching channels must.
+        let source = ConduitConfig::new().with_extract_channel(WEST, DyeChannel::Red);
+        let dest_green = ConduitConfig::new();
+        assert!(
+            !channels_match(
+                source.extract_channel(WEST),
+                dest_green.insert_channel(EAST)
+            ),
+            "a mismatched channel must move nothing"
+        );
+        let dest_red = ConduitConfig::new().with_insert_channel(EAST, DyeChannel::Red);
+        assert!(channels_match(
+            source.extract_channel(WEST),
+            dest_red.insert_channel(EAST)
+        ));
+        // Green/green (both defaults) moves.
+        assert!(channels_match(
+            ConduitConfig::new().extract_channel(WEST),
+            ConduitConfig::new().insert_channel(EAST)
+        ));
+        // The two directions are independent per side: WEST extracts red
+        // while its own insert channel stays green.
+        assert_eq!(source.insert_channel(WEST), DyeChannel::Green);
+        // A face past the six reads as the default channel.
+        assert_eq!(source.extract_channel(FACE_COUNT), DyeChannel::Green);
+    }
+
+    #[test]
+    fn dye_channels_round_trip_through_the_saved_config() {
+        let config = ConduitConfig::new()
+            .with_extract_channel(WEST, DyeChannel::Red)
+            .with_insert_channel(EAST, DyeChannel::Blue)
+            .with_extract_channel(DOWN, DyeChannel::Black);
+        let saved = config.saved();
+        // Face order down,up,north,south,west,east: green is 13, red 14,
+        // blue 11, black 15.
+        assert_eq!(saved.extract_channels, [15, 13, 13, 13, 14, 13]);
+        assert_eq!(saved.insert_channels, [13, 13, 13, 13, 13, 11]);
+        assert_eq!(ConduitConfig::from_saved(saved.clone()), config);
+        // A damaged id reads as green beside valid ids.
+        let damaged = Saved {
+            extract_channels: [99, 13, 13, 13, 14, 13],
+            ..saved
+        };
+        let restored = ConduitConfig::from_saved(damaged);
+        assert_eq!(restored.extract_channel(DOWN), DyeChannel::Green);
+        assert_eq!(restored.extract_channel(WEST), DyeChannel::Red);
     }
 }

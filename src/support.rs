@@ -25,9 +25,10 @@ use mod_api::{
 };
 
 use crate::runtime::{
-    ConduitConfig, ConduitTier, FACE_COUNT, FACE_NAMES, Face, FilterMode, ItemFilterList,
-    Neighbour, Port, RedstoneControl, Saved, SavedFilter, TIER_ITEM, connection_bits, face_named,
-    face_normal, insert_order, is_connected, is_cycle_tick, ports,
+    ConduitConfig, ConduitTier, DyeChannel, FACE_COUNT, FACE_NAMES, Face, FilterMode,
+    ItemFilterList, Neighbour, Port, RedstoneControl, Saved, SavedFilter, TIER_ITEM,
+    channels_match, connection_bits, face_named, face_normal, insert_order, is_connected,
+    is_cycle_tick, ports,
 };
 
 /// The conduit bundle block (and its item).
@@ -42,6 +43,8 @@ pub(crate) const USAGE_FILTER: &str =
     "Usage: /enderio filter <x> <y> <z> <side> <extract|insert> <allow|deny> <item>";
 pub(crate) const USAGE_FILTER_CLEAR: &str =
     "Usage: /enderio filter <x> <y> <z> <side> <extract|insert> clear";
+pub(crate) const USAGE_CHANNEL: &str =
+    "Usage: /enderio channel <x> <y> <z> <side> <extract|insert> <color>";
 pub(crate) const NO_CONDUIT: &str = "No conduit there.";
 
 type Pos = [i32; 3];
@@ -89,6 +92,8 @@ fn read_config(nbt: &Compound) -> ConduitConfig {
         tier: tier_id(nbt),
         extract_filters: saved_filters(nbt, "extractFilter"),
         insert_filters: saved_filters(nbt, "insertFilter"),
+        extract_channels: saved_channels(nbt, "extractChannel"),
+        insert_channels: saved_channels(nbt, "insertChannel"),
     })
 }
 
@@ -113,6 +118,19 @@ fn extract_controls(nbt: &Compound) -> [i32; FACE_COUNT] {
             std::array::from_fn(|face| ids[face])
         }
         _ => [RedstoneControl::NeverActive.saved(); FACE_COUNT],
+    }
+}
+
+/// The six per-face channel ids saved under `key`, in face order. Absent
+/// (a pre-channel world), the wrong length, or another tag type reads as
+/// all green, upstream's default channel; a damaged id beside valid ones
+/// reads as green in [`DyeChannel::from_saved`].
+fn saved_channels(nbt: &Compound, key: &str) -> [i32; FACE_COUNT] {
+    match tag(nbt, key) {
+        Some(Tag::IntArray(ids)) if ids.len() == FACE_COUNT => {
+            std::array::from_fn(|face| ids[face])
+        }
+        _ => [DyeChannel::Green.saved(); FACE_COUNT],
     }
 }
 
@@ -159,6 +177,16 @@ fn write_config(nbt: &mut Compound, config: &ConduitConfig) {
         Tag::IntArray(saved.extract_control.to_vec()),
     );
     put(nbt, "tier", Tag::String(saved.tier.as_str().into()));
+    put(
+        nbt,
+        "extractChannel",
+        Tag::IntArray(saved.extract_channels.to_vec()),
+    );
+    put(
+        nbt,
+        "insertChannel",
+        Tag::IntArray(saved.insert_channels.to_vec()),
+    );
     for (face, _) in FACE_NAMES.iter().enumerate() {
         put(
             nbt,
@@ -285,6 +313,36 @@ fn filter_set_line(face: Face, direction: &str, mode: FilterMode, item_id: &str)
 /// `/enderio filter`'s confirmation for a clear.
 fn filter_cleared_line(face: Face, direction: &str) -> String {
     format!("Conduit: {} {direction} filter cleared", FACE_NAMES[face])
+}
+
+/// `/enderio info`'s channel line: the sides whose extract/insert channel
+/// is not the green default, or one line saying every side is green.
+fn channels_line(config: &ConduitConfig) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (face, name) in FACE_NAMES.iter().enumerate() {
+        let extract = config.extract_channel(face);
+        if extract != DyeChannel::Green {
+            parts.push(format!("{name}=extract:{}", extract.name()));
+        }
+        let insert = config.insert_channel(face);
+        if insert != DyeChannel::Green {
+            parts.push(format!("{name}=insert:{}", insert.name()));
+        }
+    }
+    if parts.is_empty() {
+        "Conduit: channels green on every side".to_string()
+    } else {
+        format!("Conduit: channels {}", parts.join(","))
+    }
+}
+
+/// `/enderio channel`'s confirmation.
+fn channel_set_line(face: Face, direction: &str, channel: DyeChannel) -> String {
+    format!(
+        "Conduit: {} {direction} channel now {}",
+        FACE_NAMES[face],
+        channel.name()
+    )
 }
 
 /// One `/enderio config` write, parsed before the conduit is touched so a typo cannot leave a
@@ -567,7 +625,10 @@ fn phase_of(conduits: &[Pos], ticks_per_cycle: u64) -> u64 {
 /// its conduit tier's jar-data `transfer_rate` items to the inserting sides,
 /// in the order its configuration gives, on its tier's own cycle ticks. An
 /// inventory that has room takes the items; the next one gets what is left,
-/// as upstream walks its insert paths.
+/// as upstream walks its insert paths. Only insert sides on the extracting
+/// side's own dye channel are destinations — upstream ticks a network per
+/// channel (`ItemConduitTicker.tickChannel` over `network.allChannels()`),
+/// so a channel with no matching insert side moves nothing that cycle.
 fn tick_network(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -588,13 +649,16 @@ fn tick_network(
             continue;
         }
         let cycle = game_time / tier.ticks_per_cycle;
+        let channel = source.port.extract_channel;
         let insert: Vec<Endpoint> = ends
             .iter()
             .copied()
             // Self-feed stays off, as upstream's default: a conduit does not hand items back to
-            // the inventory it took them from.
+            // the inventory it took them from. A destination must also share
+            // the extracting side's dye channel (upstream's per-channel tick).
             .filter(|endpoint| {
                 endpoint.port.insert
+                    && channels_match(channel, endpoint.port.insert_channel)
                     && !(endpoint.conduit == source.conduit && endpoint.face == source.face)
             })
             .collect();
@@ -696,17 +760,19 @@ fn feedback(host: &mut dyn ServerHost, line: &str) {
     let _ = host.commands().feedback(Text::literal(line));
 }
 
-/// Declare `/enderio config`, `/enderio info` and `/enderio tier`, all operator-only
-/// (level 2).
+/// Declare `/enderio config`, `/enderio info`, `/enderio tier`, `/enderio filter`
+/// and `/enderio channel`, all operator-only (level 2).
 ///
 /// `config` writes a conduit's per-side extraction and insertion, `tier` writes which
-/// jar-data tier the conduit extracts at, and `info` reads the same configuration, at
-/// coordinates the caller chooses: the review of 2026-11-18 found that a level-0
-/// registration let any player redirect another player's item transfers from any
-/// distance. Upstream's own controls are its conduit screen and probe, which are not
-/// ported, so all three commands are operator diagnostics. Upstream's tiers arrive as
-/// the placed stack's `enderio:conduit` component; this port places one basic item
-/// conduit, so the tier is set the same operator way the toggles are.
+/// jar-data tier the conduit extracts at, `filter` writes a side's allow/deny
+/// item list, `channel` writes a side's dye channel, and `info` reads the same
+/// configuration, at coordinates the caller chooses: the review of 2026-11-18
+/// found that a level-0 registration let any player redirect another player's
+/// item transfers from any distance. Upstream's own controls are its conduit
+/// screen and probe, which are not ported, so all commands are operator
+/// diagnostics. Upstream's tiers arrive as the placed stack's
+/// `enderio:conduit` component; this port places one basic item conduit, so
+/// the tier is set the same operator way the toggles are.
 pub(crate) fn declare_commands(commands: &mut Vec<Command>) {
     commands.push(Command::op(
         "enderio config <pos:block_pos> <side:word> <option:word> <value:word>",
@@ -720,6 +786,10 @@ pub(crate) fn declare_commands(commands: &mut Vec<Command>) {
     ));
     commands.push(Command::op(
         "enderio filter <pos:block_pos> <side:word> <direction:word> clear",
+        2,
+    ));
+    commands.push(Command::op(
+        "enderio channel <pos:block_pos> <side:word> <direction:word> <color:word>",
         2,
     ));
 }
@@ -742,13 +812,14 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
     let Some(action) = words.get(1).copied() else {
         return Flow::Continue;
     };
-    if !matches!(action, "info" | "config" | "tier" | "filter") {
+    if !matches!(action, "info" | "config" | "tier" | "filter" | "channel") {
         return Flow::Continue;
     }
     let usage = match action {
         "info" => USAGE_INFO,
         "tier" => USAGE_TIER,
         "filter" => USAGE_FILTER,
+        "channel" => USAGE_CHANNEL,
         _ => USAGE_CONFIG,
     };
     let Some(CommandArgumentValue::BlockPos(pos)) = invocation.argument("pos") else {
@@ -789,6 +860,7 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
         feedback(host, &redstone_line(&config));
         feedback(host, &tier_line(&config));
         feedback(host, &filters_line(&config));
+        feedback(host, &channels_line(&config));
         return Flow::Cancel;
     }
     if action == "tier" {
@@ -823,6 +895,70 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
             return Flow::Cancel;
         }
         feedback(host, &tier_set_line(tier));
+        return Flow::Cancel;
+    }
+    if action == "channel" {
+        // Side, direction and color are parsed before the conduit is looked
+        // up, so an unknown word is refused pre-write — the same rule
+        // `config`, `tier` and `filter` follow.
+        let Some(CommandArgumentValue::String(side)) = invocation.argument("side") else {
+            feedback(host, USAGE_CHANNEL);
+            return Flow::Cancel;
+        };
+        let Some(CommandArgumentValue::String(direction)) = invocation.argument("direction") else {
+            feedback(host, USAGE_CHANNEL);
+            return Flow::Cancel;
+        };
+        let Some(CommandArgumentValue::String(color_text)) = invocation.argument("color") else {
+            feedback(host, USAGE_CHANNEL);
+            return Flow::Cancel;
+        };
+        let Some(face) = face_named(&side.to_lowercase()) else {
+            feedback(
+                host,
+                &format!("Unknown side '{side}': down, up, north, south, west or east."),
+            );
+            return Flow::Cancel;
+        };
+        let direction = direction.to_lowercase();
+        if !matches!(direction.as_str(), "extract" | "insert") {
+            feedback(
+                host,
+                &format!("Unknown channel direction '{direction}': extract or insert."),
+            );
+            return Flow::Cancel;
+        }
+        let Some(channel) = DyeChannel::named(color_text) else {
+            feedback(
+                host,
+                &format!(
+                    "Unknown channel color '{color_text}': white, orange, magenta, \
+                     light_blue, yellow, lime, pink, gray, light_gray, cyan, purple, \
+                     blue, brown, green, red or black."
+                ),
+            );
+            return Flow::Cancel;
+        };
+        let Some(entity) = conduit_at(host, level, pos, conduit) else {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        };
+        let Some(mut data) = entity.data(host) else {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        };
+        let config = read_config(&data);
+        let config = if direction == "extract" {
+            config.with_extract_channel(face, channel)
+        } else {
+            config.with_insert_channel(face, channel)
+        };
+        write_config(&mut data, &config);
+        if entity.replace_data(host, data).is_err() {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        }
+        feedback(host, &channel_set_line(face, &direction, channel));
         return Flow::Cancel;
     }
     if action == "filter" {
@@ -1042,7 +1178,11 @@ mod tests {
     fn the_conduit_commands_are_operator_only() {
         let mut commands = Vec::new();
         declare_commands(&mut commands);
-        assert_eq!(commands.len(), 5, "config, info, tier and filter x2");
+        assert_eq!(
+            commands.len(),
+            6,
+            "config, info, tier, filter x2 and channel"
+        );
         for command in &commands {
             assert!(
                 command.usage.starts_with("enderio "),
@@ -1298,6 +1438,50 @@ mod tests {
         assert_eq!(face_named("down"), Some(DOWN));
         assert_eq!(face_named("east"), Some(EAST));
         assert_eq!(face_named("sideways"), None);
+    }
+
+    #[test]
+    fn the_dye_channels_round_trip_through_the_saved_compound() {
+        use crate::runtime::DyeChannel;
+        let config = ConduitConfig::new()
+            .with_extract_channel(WEST, DyeChannel::Red)
+            .with_insert_channel(EAST, DyeChannel::Blue);
+        let mut nbt = Compound::new();
+        write_config(&mut nbt, &config);
+        assert_eq!(read_config(&nbt), config);
+        // Face order west=4, east=5; the saved arrays are vanilla dye ids
+        // (green 13 default, red 14, blue 11).
+        assert_eq!(
+            tag(&nbt, "extractChannel"),
+            Some(&Tag::IntArray(vec![13, 13, 13, 13, 14, 13]))
+        );
+        assert_eq!(
+            tag(&nbt, "insertChannel"),
+            Some(&Tag::IntArray(vec![13, 13, 13, 13, 13, 11]))
+        );
+        // A pre-channel world (no keys) reads as upstream's green default.
+        assert_eq!(read_config(&Compound::new()), ConduitConfig::new());
+        // A damaged array (wrong length) reads as the default too.
+        let mut damaged = Compound::new();
+        put(&mut damaged, "extractChannel", Tag::IntArray(vec![14, 14]));
+        assert_eq!(read_config(&damaged), ConduitConfig::new());
+        // The info line names non-default sides, or says green everywhere.
+        assert_eq!(
+            channels_line(&ConduitConfig::new()),
+            "Conduit: channels green on every side"
+        );
+        assert_eq!(
+            channels_line(&config),
+            "Conduit: channels west=extract:red,east=insert:blue"
+        );
+        assert_eq!(
+            channel_set_line(WEST, "extract", DyeChannel::Red),
+            "Conduit: west extract channel now red"
+        );
+        assert_eq!(
+            USAGE_CHANNEL,
+            "Usage: /enderio channel <x> <y> <z> <side> <extract|insert> <color>"
+        );
     }
 
     #[test]

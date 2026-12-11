@@ -1,16 +1,17 @@
 id = "enderio"
 name = "Ender IO"
-version = "0.2.5"
+version = "0.2.6"
 description = """A port of Ender IO for Horizon: slice 1, the item conduit. A conduit joins another conduit or
 any block with an item container on the touching side, shows its six connections as the block's own
 state properties, keeps a per-side extract/insert configuration in its block entity, and moves up to
 its tier's jar-data rate (32 items per 20 ticks for the basic item conduit, 64 per 20 for the
 enhanced, 64 per 10 for the ender) from each extracting side into the network's inserting sides,
 and each side's extraction obeys its own redstone control (always active, active with or without
-a signal, or never active, the default) and its own allow/deny item filter lists (set by the
-/enderio filter operator command until the conduit screen lands). Priority, dye channels, the tier
-items and their recipes, the conduit screen, facades, the wrench and probe, the
-energy/fluid/redstone conduits and every machine are not ported yet."""
+a signal, or never active, the default), its own allow/deny item filter lists (set by the
+/enderio filter operator command until the conduit screen lands), and its own dye channel
+(default green, set by /enderio channel): items move only between sides sharing a channel.
+Priority, self-feed, the tier items and their recipes, the conduit screen, facades, the wrench
+and probe, the energy/fluid/redstone conduits and every machine are not ported yet."""
 authors = [
     "CrazyPants", "tterrag", "HenryLoenwind", "MatthiasM", "CyanideX", "EpicSquid",
     "Rover656", "HypherionSA", "liliandev", "Ferri_Arnus", "dphaldes", "AdLf0208",

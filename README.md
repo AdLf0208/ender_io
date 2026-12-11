@@ -59,10 +59,13 @@ enderio.hmod          the deliverable
   `… <redstone> <always_active|active_with_signal|active_without_signal|never_active>`
   set one option; `round` spreads the source over several destinations.
 - The conduit moves up to 4 items once a second per extracting side.
+- Each side extracts and inserts on its own dye channel (green by default,
+  set with `/enderio channel <x> <y> <z> <side> <extract|insert> <color>`);
+  items move only between sides sharing a channel.
 
 ## What this slice does not do
 
-Filters, speed tiers (enhanced/vibrant conduits), priority and dye channels; the
+Filters, speed tiers (enhanced/vibrant conduits) and priority; the
 conduit screen; the bundle, facades, the Yeta Wrench and
 Conduit Probe; waterlogging; the energy, fluid and redstone conduits; every
 machine; the mobs, armour and items; the alloy system (so there is no crafting

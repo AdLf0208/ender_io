@@ -1,11 +1,11 @@
-# Package receipt — enderio 0.2.5
+# Package receipt — enderio 0.2.6
 
 | field | value |
 |---|---|
-| version | `0.2.5` |
+| version | `0.2.6` |
 | file | `enderio.hmod` |
-| bytes | 62,971 |
-| sha256 | `eabcb41c1c47d58a9927305f907d4331ed8e5b4760c8a411d7d7612d96802733` |
+| bytes | 66,534 |
+| sha256 | `2556cce6d5fbc8bef09cac156120e3fcd707fa7bc31bb5fd12e34a7a674dd6fc` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `11cd4438f756aa5ed1fb90802dfde0cf7a9e38be` |

@@ -89,10 +89,10 @@ transfer, `/enderio info|config`.
 
 Not implemented (planned slices, see `FINDINGS.md`):
 
-1. item **priority** and **dye channels**, and **self-feed**; (item filters
-   are ported since 0.2.5 as per-side BE lists set by `/enderio filter`;
-   speed tiers' *values* are ported since 0.2.4 — the tier items and recipes
-   are still gap 3);
+1. item **priority** and **self-feed**; (dye channels are ported since 0.2.6
+   as per-side BE channels set by `/enderio channel`, default green; item
+   filters since 0.2.5; speed tiers' *values* since 0.2.4 — the tier items
+   and recipes are still gap 3);
 2. the **conduit screen** (menu/slots/toggles) — the redstone control it
    configures **is ported** since 0.2.2 (`/enderio config … redstone <mode>`);
 3. the **bundle** (several types in one block), **facades**, the Yeta Wrench
@@ -1062,20 +1062,172 @@ green in both runs. **Stale logs:** `find -size 0` over
 > `eabcb41c1c47d58a9927305f907d4331ed8e5b4760c8a411d7d7612d96802733`;
 > `check` exit 0, `fits 11cd443` made for.
 
+## Dye channels (0.2.6, 2026-12-11)
+
+Pin **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 1's dye-channel
+half: per-side extract/insert dye channels in the conduit's block entity,
+set by `/enderio channel`, honoured by the ticker per channel. Package
+**0.2.6** (was 0.2.5).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+Repository `Team-EnderIO/EnderIO` at `ff72695a7ab226d301fe76db7bf47195f9c591ef`
+(2026-12-11, shallow clone in `/tmp/opencode/enderio-upstream`, deleted after
+the findings; derivation dump:
+`evidence/enderio/dyechannels-0.2.6/jar-derivation.txt`). The ATM10 jar
+(`enderio-8.2.12-beta.jar`, SHA-1 `4e1d16a2…`) ships the same classes and
+the 16 dye-colour picker icons.
+
+| Fact | Citation |
+|---|---|
+| Colour set is vanilla `DyeColor` (16 values); save keys `insert_channel` / `extract_channel` via `DyeColor.CODEC` | `ItemConduitConnectionConfig.java:16,30,32` |
+| Defaults: `insertChannel = GREEN`, `extractChannel = GREEN` beside insert=false / extract=true / `NEVER_ACTIVE` / `extractRedstoneChannel = RED` | `ItemConduitConnectionConfig.java:20-26` |
+| Per-channel ticking: `tickNetwork` loops `network.allChannels()` into `tickChannel`, which walks `extractConnections(channel)` and skips an extract connection with no insert paths | `ItemConduitTicker.java:35-48` |
+| Network links insert paths only between matching channels (insert channel vs extracts-by-channel, extract channel vs inserts-by-channel); `allChannels` is the union of both key sets | `ConduitNetworkImpl.java:429-469,535-538` |
+| The two directions are independent fields on one side's config: a side extracts on its `extractChannel` and inserts on its `insertChannel` | `ItemConduitConnectionConfig.java:20-22` |
+| Channel partitioning precedes filters: per-channel tick first, then the extract filter, then each destination's insert filter | `ItemConduitTicker.java:38-45,87-92,142-148` |
+| `extractRedstoneChannel` (default RED) is a *separate* colour selecting which redstone-conduit channel's signal gates `canExtract`; with only a plain neighbour signal it is unobservable | `ItemConduitConnectionConfig.java:21,73-83`; `ConduitBundleBlockEntity.java:1059-1085` |
+
+### The change
+
+- `src/runtime.rs`: `DyeChannel` (16 vanilla colours, ids 0–15 in vanilla
+  order, serialized lowercase names, `Green` default) and the pure
+  predicate `channels_match(extract, insert)`. `ConduitConfig` gains
+  per-face `extract_channels`/`insert_channels` through `Saved`
+  (`extract_channels`/`insert_channels` id arrays; a damaged id reads as
+  green). `Port` carries both channels so the ticker can pair sides.
+- `src/support.rs`: each array saves in the block entity as
+  `extractChannel` / `insertChannel` IntArrays (absent/wrong shape = all
+  green, so a 0.2.5 world keeps working). **`/enderio channel <x> <y> <z>
+  <side> <extract|insert> <color>`** (operator level 2) sets one; side,
+  direction and colour are parsed and refused **before** the conduit is
+  touched. `/enderio info` prints `Conduit: channels …` (or `channels
+  green on every side`). The ticker builds each extract side's insert list
+  only from insert sides whose channel matches, then filters/round-robin
+  apply inside that channel — upstream's per-channel tick with the channel
+  gate outermost, filters still honoured within a matched channel.
+
+Blocked parts: `blocked(extractRedstoneChannel)` — it needs a redstone
+conduit's per-channel signal (gap 4); for the plain neighbour signal ported
+in 0.2.2 the colour is unobservable, so it is not stored. The dye picker
+screen is gap 2 (the command stands in, like `/enderio tier`/`filter`).
+
+### Red → green (TDD)
+
+Red first, with `channels_match` stubbed to always say yes and saved
+channels dropped to green (`evidence/enderio/dyechannels-0.2.6/sdk-test-red.log`,
+exit 101):
+
+```
+test runtime::tests::a_mismatched_channel_moves_nothing ... FAILED
+    a mismatched channel must move nothing
+test runtime::tests::dye_channels_round_trip_through_the_saved_config ... FAILED
+  left: [13, 13, 13, 13, 13, 13]
+ right: [15, 13, 13, 13, 14, 13]
+test support::tests::the_dye_channels_round_trip_through_the_saved_compound ... FAILED
+test result: FAILED. 38 passed; 3 failed
+```
+
+Then implemented; green at **41 passed, 0 failed** (`sdk-test-green.log`) —
+the 37 from 0.2.5 plus three runtime channel tests and one support
+round-trip. One clippy fix in the new command branch (`needless_borrow`).
+
+### Ladder (pin `11cd443`, every step through `build-slot.sh`, `CARGO_INCREMENTAL=0`)
+
+`BUILD_LOCAL` unset (remote-forwarded) for test/clippy/fmt/build/check.
+**Scoped local step (the only `BUILD_LOCAL=1` use): `fits`** — the remote
+forwarder drops the signed SDK channel; locally with
+`HORIZON_SDK_BASE=…/sdk/11cd443/channel` and the package's absolute path it
+reports the pin.
+
+| Step | Command | Result |
+|---|---|---|
+| channel red | `cargo test --offline` | **38 passed, 3 failed**, exit 101 — `sdk-test-red.log` |
+| tests | `cargo test --offline` | **41 passed**, 0 failed — `sdk-test-green.log` |
+| clippy | `cargo clippy --all-targets --offline -- -D warnings` | exit 0, 0 warnings — `sdk-clippy.log` |
+| fmt | `cargo fmt --check` | exit 0 — `sdk-fmt.log` |
+| package ×2 | `rm -f Cargo.lock; cargo horizon-mod build`, twice | **byte-identical**, **66,534 B**, 20 entries, no `Cargo.lock` packed — `sdk-build.log`, `sdk-build-second.log` |
+| check | `cargo horizon-mod check enderio.hmod` | `enderio 0.2.6 (native-mod, format native-1/11cd443…/e59da90…, for 26.3)`, 66,534 B, **exit 0** — `sdk-check.log` |
+| fits | `cargo horizon-mod fits …/enderio.hmod --build 11cd443` (local slot, channel set) | `11cd443 made for`, exit 0 — `sdk-fits-local.log` |
+| package sha256 | `sha256sum enderio.hmod` | `2556cce6d5fbc8bef09cac156120e3fcd707fa7bc31bb5fd12e34a7a674dd6fc` (both builds) |
+
+### In game at this pin (launcher-built game, `native-11cd443-705ad2cdad9f`, package 0.2.6)
+
+`ports/tools/launcher-game.sh build enderio` (`launcher-build.log`), then
+one leased `tools/e2e.sh` run per leg set. The 0.2.5 legs (control, A–E, G,
+H, I tier, J/K/L filters, F loot) re-ran green in the same run, plus:
+
+```
+== M: a mismatched dye channel moves nothing; matching it moves the 5 stone ==
+  bad side reply: Unknown side 'sideways': down, up, north, south, west or east.
+  bad direction reply: Unknown channel direction 'bogus': extract or insert.
+  bad color reply: Unknown channel color 'puce': white, orange, …
+  Conduit: channels green on every side
+  Conduit: west extract channel now red
+  Conduit: channels west=extract:red
+  mismatched (3 cycles): source 5, target 0
+  Conduit: east insert channel now red
+  matched red/red: source 0, target 5
+== N: the green/green control (both defaults) moves its 5 stone ==
+  Conduit: channels green on every side
+  green/green: source 0, target 5
+PASS: … EXIT:0        (evidence/enderio/dyechannels-0.2.6/e2e-launcher.log)
+```
+
+M is the fail-capable core: the same rig, redstone/insert/filter settings
+all enabling movement, moves **0 of 5 stone in 65 ticks (≥3 cycles)** while
+channels differ (parsed `ctl container` counts unchanged), and delivers
+all 5 once the insert channel is set red. N (and every A/E/G/H/I/J/K/L leg,
+all green/green by default) moves throughout. `SELFTEST=1` now inverts M's
+mismatch count in place of J's filter assertion (the relocation is in
+`tools/e2e.sh`): after the tier, redstone and filter legs pass it fails at
+M — `FAIL: SELFTEST: the mismatched target holds no stone (0), so the check
+is alive` + `EXIT:1` (`e2e-launcher-selftest.log`). No screenshot: headless
+parsed counts only, stated not claimed. **Stale logs:** `find -size 0` over
+`evidence/enderio{,-e2e}`: **0** zero-byte logs.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, toggles, redstone control, tier rates, loot | **tested** | e2e control + A–E, G, H, I, F at this pin |
+| per-side item filters | **tested** | J0, J, K, L at this pin |
+| **per-side dye channels** (this slice) | **tested** | M mismatch 0-in-3-cycles then red/red delivery, N green/green control, refusals (side/direction/color, pre-write) |
+| `extractRedstoneChannel` | **blocked(extractRedstoneChannel)** | needs a redstone conduit's per-channel signal; gap 4 |
+| priority, self-feed | **not ported** | gap 1 remainder (next slice) |
+| tier items/recipes, filter items/screen, dye picker | **not ported** | gaps 2–3; commands stand in |
+| bundle, facades, wrench/probe, waterlogging; energy/fluid/redstone conduits; machines/mobs/items; alloy + recipe | **not ported** | gaps 3–7, unchanged |
+
+### Changelog (0.2.6)
+
+> **0.2.6 — per-side dye channels.** Each side now extracts and inserts on
+> its own dye channel (vanilla's sixteen colours, green by default), saved
+> in the conduit's block entity and set by
+> `/enderio channel <x> <y> <z> <side> <extract|insert> <color>`;
+> `/enderio info` prints them. The network ticks per channel as upstream
+> does: items move only between an extract side and insert sides sharing
+> its channel, with tiers, redstone control and filters still applying
+> inside a matched channel. A conduit saved before this version reads as
+> green on every side, upstream's default. Package: 20 entries,
+> **66,534 B**, sha256
+> `2556cce6d5fbc8bef09cac156120e3fcd707fa7bc31bb5fd12e34a7a674dd6fc`;
+> `check` exit 0, `fits 11cd443` made for.
+
 ## Next slice
 
-Gap 1's remainder, in order (`## Slice boundary and gaps` item 1; FINDINGS
-"Next slices" item 1): **dye channels** — per-side `insertChannel` /
-`extractChannel` (default GREEN, `ItemConduitConnectionConfig.java:20-26`)
-saved beside the filters, with the network moving items only between sides
-sharing a channel (upstream ticks per channel,
-`ItemConduitTicker.java:38-45`). Why it fits the tier: it is the same
-per-side-configuration shape as redstone control, filters and tiers in this
-deep-tier conduit slice — no screen, no new block. In-game assertion that
-proves it: a two-chest rig with the source side's extract channel set to
-red and the destination's insert channel left green moves nothing in three
-cycles (parsed counts stay source-full/target-empty); set the destination
-to red and the same source's 5 stone arrives (parsed counts move); a
-green/green control rig moves its 5 stone throughout (SELFTEST inversion
-fails). After channels: **priority** (per-side extract ordering, clamped
-−9999..9999) and **self-feed**, then gap 2's conduit screen.
+Gap 1's remainder, in order (`## Slice boundary and gaps` item 1): **item
+priority** — per-side extract ordering clamped −9999..9999
+(`ItemConduitConnectionConfig.withPriority`, `java:134-138`; upstream sorts
+extract connections by it in `ConduitNetworkImpl`), saved beside the
+channels and set by an operator command stand-in like the others. Why it
+fits the tier: same per-side-configuration shape as redstone control,
+filters, tiers and channels in this deep-tier conduit slice — no screen,
+no new block. In-game assertion that proves it: a two-source rig where the
+low-priority extract side would win in face order but the high-priority
+side's items land first when the destination can take only one cycle's
+budget (parsed counts show the priority source drained first); a
+priority-0 control pair keeps face order. After priority: **self-feed**,
+then gap 2's conduit screen.
