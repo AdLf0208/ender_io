@@ -4,18 +4,32 @@
 # The End arena (stone floor at y=99, everything at y=100): an empty level keeps
 # ambient item entities out of the container counts.
 #
-#  A  chest (0) - conduit (1) - chest (2), insert enabled on the conduit's east
-#     side: 5 stone leave the source chest and arrive in the target chest, and
-#     the conduit's state shows east/west connected;
+#  A  chest (0) - conduit (1) - chest (2): the extract side must be set to
+#     `always_active` and the insert side to insert — 5 stone leave the source
+#     chest and arrive in the target chest, and the conduit's state shows
+#     east/west connected;
 #  B  chest (8) .. chest (10) with no conduit between them: nothing moves
 #     (control: the conduit is what moves items);
 #  C  chest (16) - conduit (17) - chest (18) with the default configuration
-#     (insert off, as upstream's ItemConduitConnectionConfig.DEFAULT): nothing
-#     moves although the conduit is connected (control: insertion is configured,
-#     not automatic);
-#  D  chest (24) - conduit (25) - chest (26, full of dirt), insert enabled:
-#     nothing moves because the target has no room (control: a refused item
-#     stays in its slot).
+#     (insert off and, as upstream's ItemConduitConnectionConfig.DEFAULT, the
+#     redstone control `never_active`): nothing moves although the conduit is
+#     connected (control: insertion and extraction are configured, not
+#     automatic);
+#  D  chest (24) - conduit (25) - chest (26, full of dirt), extract
+#     `always_active`, insert enabled: nothing moves because the target has no
+#     room (control: a refused item stays in its slot);
+#  G  chest (40) - conduit (41) - chest (42) with the extract side on
+#     `active_with_signal`: nothing moves unpowered, the items move once a
+#     redstone block sits above the conduit, and the refilled source stops
+#     moving again when the block is taken away;
+#  H  chest (48) - conduit (49) - chest (50) with `active_without_signal`: the
+#     mirror image (moves unpowered, stops powered);
+#  E  chest (32) - conduit (33) - chest (34): the basic item conduit moves
+#     exactly its jar-data rate — the first observed jump in the target is
+#     exactly 32 items, one 20-tick cycle's budget (`item.json` transfer_rate);
+#  I  chest (56) - conduit (57) - chest (58) set to the ender tier
+#     (`/enderio tier`): the first jump is exactly 64, that tier's own rate
+#     (`ender_item.json` 64 per 10 ticks), and a bad tier name is refused.
 #
 # SELFTEST=1 flips A's assertion (the source must still hold its stone), so the
 # scenario must FAIL; that proves the check can fail.
@@ -37,11 +51,11 @@ export LC_ALL=C
 
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 PORT=$CLONE/ports/enderio
-CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-1d63e0a5/horizon-ctl}
+CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-11cd443/horizon-ctl}
 GAME=${GAME:-}
 CONTROL_GAME=${CONTROL_GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
-SOCK=${SOCK:-/tmp/opencode/enderio-e2e.sock}
+SOCK=${SOCK:-${E2E_TMP:-/tmp/opencode}/enderio-e2e.sock}
 SELFTEST=${SELFTEST:-0}
 KEEP=${KEEP:-0}
 WORLD=EnderIOE2E
@@ -55,7 +69,7 @@ WORLD=EnderIOE2E
 [ -x "$GAME" ] || { echo "missing horizon-client: $GAME" >&2; exit 1; }
 [ -d "$RES/assets" ] || { echo "missing prepared resources: $RES" >&2; exit 1; }
 
-SCRATCH=$(mktemp -d /tmp/opencode/enderio-home.XXXXXX)
+SCRATCH=$(mktemp -d "${E2E_TMP:-/tmp/opencode}/enderio-home.XXXXXX")
 export HORIZON_HOME=$SCRATCH/game
 export HORIZON_LAUNCHER_HOME=$SCRATCH/launcher
 export XDG_DATA_HOME=$SCRATCH/data
@@ -66,7 +80,7 @@ rm -f "$SOCK"
 
 ctl() { "$CTL" --socket "$SOCK" "$@"; }
 say() { ctl chat "/$1" >/dev/null; }
-fail() { echo "FAIL: $*" >&2; ctl logs --lines 80 >&2 || true; exit 1; }
+fail() { echo "FAIL: $*" >&2; ctl logs --lines 80 >&2 || true; echo "FAIL: $*" >&2; exit 1; }
 
 # The full state of a block in the End (`enderio:conduit[east=true,...]`).
 state() { ctl block "$1" "$2" "$3" | jq -r '.state // .block // "unknown"'; }
@@ -74,6 +88,21 @@ state() { ctl block "$1" "$2" "$3" | jq -r '.state // .block // "unknown"'; }
 count() {
     ctl container "$1" "$2" "$3" \
         | jq -r --arg i "$4" '[.slots[] | select(.item == $i) | .count] | add // 0'
+}
+# first_jump X Y Z ITEM BASELINE: poll once per tick until the container's
+# count of ITEM first rises above BASELINE; print the rise (one cycle's
+# transfer, which lands in a single tick) or 0 if none arrives within 80 polls.
+first_jump() {
+    local now=0 i
+    for i in $(seq 1 80); do
+        ctl wait 1 >/dev/null
+        now=$(count "$1" "$2" "$3" "$4")
+        if [ "$now" -gt "$5" ]; then
+            echo $((now - $5))
+            return 0
+        fi
+    done
+    echo 0
 }
 cleanup() {
     ctl quit >/dev/null 2>&1 || true
@@ -98,7 +127,9 @@ launch() {
     ctl wait 40
 }
 
-# A stone floor at y=99 in the End with clear air above, the player on it.
+# A stone floor at y=99 in the End with clear air above, the player on it. The
+# fill reaches x=64 so the redstone sections' chunks (x 40..50) and the tier
+# rig (x 56..58) are loaded.
 arena() {
     ctl command "execute in minecraft:the_end run tp @s 0.5 100 3.5"
     local loaded=false
@@ -110,8 +141,8 @@ arena() {
         fi
     done
     [ "$loaded" = true ] || fail "the End arena chunk never loaded"
-    ctl command "execute in minecraft:the_end run fill -8 99 -8 34 99 8 minecraft:stone"
-    ctl command "execute in minecraft:the_end run fill -8 100 -8 34 108 8 minecraft:air"
+    ctl command "execute in minecraft:the_end run fill -8 99 -8 64 99 8 minecraft:stone"
+    ctl command "execute in minecraft:the_end run fill -8 100 -8 64 108 8 minecraft:air"
     ctl command "execute in minecraft:the_end run kill @e[type=!player]"
     ctl wait 20
 }
@@ -160,11 +191,17 @@ echo "  source before: $(count 0 100 0 minecraft:stone), target before: $(count 
 [ "$(count 0 100 0 minecraft:stone)" = 5 ] || fail "the source chest did not take 5 stone"
 say "enderio info 1 100 0"
 ctl wait 4
-link_line=$(ctl messages 10 | jq -r '.chat[]' | grep -m1 'Conduit: links' || true)
+link_line=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: links' || true)
 echo "  $link_line"
 case "$link_line" in
     "Conduit: links west,east") ;;
     *) fail "expected 'Conduit: links west,east', got '$link_line'" ;;
+esac
+info_redstone=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: redstone' || true)
+echo "  $info_redstone"
+case "$info_redstone" in
+    "Conduit: redstone never_active on every side") ;;
+    *) fail "expected the fresh redstone line, got '$info_redstone'" ;;
 esac
 conduit_state=$(state 1 100 0)
 echo "  conduit state: $conduit_state"
@@ -172,11 +209,19 @@ case "$conduit_state" in
     *"east=true"*"west=true"*) ;;
     *) fail "the conduit's state does not show its west and east connections: $conduit_state" ;;
 esac
-# Before insertion is enabled nothing may move: upstream's default inserts
-# nowhere.
+# The fresh conduit extracts nothing (upstream's default redstone control is
+# `never_active`) and inserts nowhere (the default insert toggle is off): 45
+# ticks, more than two cycles, move nothing.
 ctl wait 45
 [ "$(count 2 100 0 minecraft:stone)" = 0 ] \
     || fail "the conduit inserted before insertion was enabled"
+[ "$(count 0 100 0 minecraft:stone)" = 5 ] \
+    || fail "the fresh conduit extracted with its redstone control never_active"
+# Extraction on, insertion still off: still nothing.
+say "enderio config 1 100 0 west redstone always_active"
+ctl wait 45
+[ "$(count 0 100 0 minecraft:stone)" = 5 ] \
+    || fail "the conduit extracted before insertion was enabled"
 say "enderio config 1 100 0 east insert on"
 ctl wait 45
 echo "  source after: $(count 0 100 0 minecraft:stone), target after: $(count 2 100 0 minecraft:stone)"
@@ -224,23 +269,180 @@ ctl container 24 100 0 minecraft:stone 5 >/dev/null
 for _ in $(seq 1 27); do ctl container 26 100 0 minecraft:dirt 64 >/dev/null; done
 [ "$(ctl container 26 100 0 | jq '[.slots[] | select(. == null)] | length')" = 0 ] \
     || fail "D's target chest is not full"
+say "enderio config 25 100 0 west redstone always_active"
 say "enderio config 25 100 0 east insert on"
 ctl wait 45
 echo "  source: $(count 24 100 0 minecraft:stone), target stone: $(count 26 100 0 minecraft:stone), target dirt: $(count 26 100 0 minecraft:dirt)"
 [ "$(count 24 100 0 minecraft:stone)" = 5 ] || fail "D's source lost stone into a full chest"
 [ "$(count 26 100 0 minecraft:stone)" = 0 ] || fail "D's full target took stone"
 
-echo "== E: the rate is a few items per cycle, not the whole stack (control) =="
+echo "== E: the basic conduit moves exactly its jar-data rate (32 per cycle) =="
 block_at 32 0 minecraft:chest
 block_at 33 0 enderio:conduit
 block_at 34 0 minecraft:chest
 ctl wait 4
-ctl container 32 100 0 minecraft:stone 20 >/dev/null
+ctl container 32 100 0 minecraft:stone 64 >/dev/null
+say "enderio info 33 100 0"
+ctl wait 4
+e_tier_line=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: tier' || true)
+echo "  $e_tier_line"
+case "$e_tier_line" in
+    "Conduit: tier enderio:item 32 per 20 ticks") ;;
+    *) fail "expected the basic tier readout, got '$e_tier_line'" ;;
+esac
+e_before=$(count 34 100 0 minecraft:stone)
+say "enderio config 33 100 0 west redstone always_active"
 say "enderio config 33 100 0 east insert on"
-ctl wait 25
-moved=$(count 34 100 0 minecraft:stone)
-echo "  after 25 ticks: source $(count 32 100 0 minecraft:stone), moved $moved of 20"
-[ "$moved" -ge 4 ] || fail "E moved $moved items in a cycle, expected at least 4"
-[ "$moved" -lt 20 ] || fail "E moved the whole stack in one go: no per-cycle limit"
+first=$(first_jump 34 100 0 minecraft:stone "$e_before")
+echo "  first cycle jump: $first (target was $e_before, source now $(count 32 100 0 minecraft:stone) of 64)"
+[ "$first" = 32 ] \
+    || fail "E's first cycle moved $first items, not the jar-data rate 32 (item.json transfer_rate)"
+[ "$(count 32 100 0 minecraft:stone)" = 32 ] \
+    || fail "E's source holds $(count 32 100 0 minecraft:stone) stone, not 32 after one 32-item cycle"
 
-echo "PASS: a conduit handed 5 stone from one chest to another only after its east side was set to insert, its state showed both connections, a 20-stone source moved only its first few items per cycle, and chests with no conduit / an unconfigured conduit / a full target moved nothing"
+echo "== G: the extract side's redstone control gates extraction (active_with_signal) =="
+block_at 40 0 minecraft:chest
+block_at 41 0 enderio:conduit
+block_at 42 0 minecraft:chest
+ctl wait 4
+# A value that is no mode is refused with its own line, before the conduit is touched.
+say "enderio config 41 100 0 west redstone sometimes"
+ctl wait 4
+bad_reply=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown redstone control' || true)
+echo "  bad value reply: $bad_reply"
+case "$bad_reply" in
+    "Unknown redstone control 'sometimes': always_active, active_with_signal, active_without_signal or never_active.") ;;
+    *) fail "expected the redstone refusal, got '$bad_reply'" ;;
+esac
+ctl container 40 100 0 minecraft:stone 5 >/dev/null
+say "enderio config 41 100 0 west redstone active_with_signal"
+say "enderio config 41 100 0 east insert on"
+ctl wait 45
+echo "  unpowered: source $(count 40 100 0 minecraft:stone), target $(count 42 100 0 minecraft:stone)"
+[ "$(count 40 100 0 minecraft:stone)" = 5 ] \
+    || fail "G extracted without the signal its active_with_signal control wants"
+[ "$(count 42 100 0 minecraft:stone)" = 0 ] \
+    || fail "G's target gained stone without the signal"
+say "enderio info 41 100 0"
+ctl wait 4
+g_redstone=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: redstone' || true)
+echo "  $g_redstone"
+case "$g_redstone" in
+    "Conduit: redstone west=active_with_signal") ;;
+    *) fail "expected the info line for G's mode, got '$g_redstone'" ;;
+esac
+# A redstone block above the conduit is a neighbour signal (upstream's
+# `level.hasNeighborSignal`): the same rig moves the same stone now.
+ctl command "execute in minecraft:the_end run setblock 41 101 0 minecraft:redstone_block" >/dev/null
+ctl wait 45
+echo "  powered: source $(count 40 100 0 minecraft:stone), target $(count 42 100 0 minecraft:stone)"
+[ "$(count 40 100 0 minecraft:stone)" = 0 ] \
+    || fail "G did not extract with the signal its control wants"
+[ "$(count 42 100 0 minecraft:stone)" = 5 ] \
+    || fail "G's target did not receive the 5 stone its signal allowed"
+# Take the signal away first, then refill: the refilled source must stay full.
+ctl command "execute in minecraft:the_end run setblock 41 101 0 minecraft:air" >/dev/null
+ctl wait 45
+ctl container 40 100 0 minecraft:stone 5 >/dev/null
+ctl wait 45
+echo "  unpowered again with 5 more: source $(count 40 100 0 minecraft:stone), target $(count 42 100 0 minecraft:stone)"
+[ "$(count 40 100 0 minecraft:stone)" = 5 ] \
+    || fail "G kept extracting after its signal was removed"
+[ "$(count 42 100 0 minecraft:stone)" = 5 ] \
+    || fail "G's target changed after its signal was removed"
+
+echo "== H: active_without_signal is the mirror image (control) =="
+block_at 48 0 minecraft:chest
+block_at 49 0 enderio:conduit
+block_at 50 0 minecraft:chest
+ctl wait 4
+ctl container 48 100 0 minecraft:stone 5 >/dev/null
+say "enderio config 49 100 0 west redstone active_without_signal"
+say "enderio config 49 100 0 east insert on"
+ctl wait 45
+echo "  unpowered: source $(count 48 100 0 minecraft:stone), target $(count 50 100 0 minecraft:stone)"
+[ "$(count 48 100 0 minecraft:stone)" = 0 ] \
+    || fail "H did not extract although its control wants no signal"
+[ "$(count 50 100 0 minecraft:stone)" = 5 ] \
+    || fail "H's target did not receive the 5 stone"
+# Power it first, then refill: the powered source must stay full.
+ctl command "execute in minecraft:the_end run setblock 49 101 0 minecraft:redstone_block" >/dev/null
+ctl wait 45
+ctl container 48 100 0 minecraft:stone 5 >/dev/null
+ctl wait 45
+echo "  powered with 5 more: source $(count 48 100 0 minecraft:stone), target $(count 50 100 0 minecraft:stone)"
+[ "$(count 48 100 0 minecraft:stone)" = 5 ] \
+    || fail "H extracted although a signal is exactly what its control refuses"
+[ "$(count 50 100 0 minecraft:stone)" = 5 ] \
+    || fail "H's target changed while it was powered"
+
+echo "== I: a higher tier moves its own jar-data rate (ender 64 per 10-tick cycle) =="
+block_at 56 0 minecraft:chest
+block_at 57 0 enderio:conduit
+block_at 58 0 minecraft:chest
+ctl wait 4
+# A tier name the jar does not ship is refused before the conduit is touched.
+# (Short names: a `word` argument carries no colon, and `named` accepts them.)
+say "enderio tier 57 100 0 fluid"
+ctl wait 4
+bad_tier=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Unknown conduit tier' || true)
+echo "  bad tier reply: $bad_tier"
+case "$bad_tier" in
+    "Unknown conduit tier 'fluid': enderio:item, enderio:enhanced_item or enderio:ender_item.") ;;
+    *) fail "expected the tier refusal, got '$bad_tier'" ;;
+esac
+say "enderio tier 57 100 0 ender_item"
+ctl wait 4
+tier_reply=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: tier now' || true)
+echo "  $tier_reply"
+case "$tier_reply" in
+    "Conduit: tier now enderio:ender_item (64 per 10 ticks)") ;;
+    *) fail "expected the tier confirmation, got '$tier_reply'" ;;
+esac
+say "enderio info 57 100 0"
+ctl wait 4
+i_tier_line=$(ctl messages 20 | jq -r '.chat[]' | grep -m1 'Conduit: tier' || true)
+echo "  $i_tier_line"
+case "$i_tier_line" in
+    "Conduit: tier enderio:ender_item 64 per 10 ticks") ;;
+    *) fail "expected the ender tier readout, got '$i_tier_line'" ;;
+esac
+# Two full slots of stone: one ender cycle (64) must leave exactly one slot.
+ctl container 56 100 0 minecraft:stone 64 >/dev/null
+ctl container 56 100 0 minecraft:stone 64 >/dev/null
+i_before=$(count 58 100 0 minecraft:stone)
+say "enderio config 57 100 0 west redstone always_active"
+say "enderio config 57 100 0 east insert on"
+first=$(first_jump 58 100 0 minecraft:stone "$i_before")
+echo "  first cycle jump: $first (target was $i_before, source now $(count 56 100 0 minecraft:stone) of 128)"
+[ "$first" = 64 ] \
+    || fail "I's first ender cycle moved $first items, not the jar-data rate 64 (ender_item.json transfer_rate)"
+[ "$(count 56 100 0 minecraft:stone)" = 64 ] \
+    || fail "I's source holds $(count 56 100 0 minecraft:stone) stone, not 64 after one 64-item cycle"
+
+echo "== F: a broken conduit drops itself (the 26.3 loot condition shape) =="
+# 0.2.0 shipped the 1.21.1 plural `conditions` list, which 26.3 parses to false, so
+# a broken conduit dropped nothing. 26.3 wants the singular typed condition. A
+# creative player drops nothing by design, so this one break is made in survival.
+# `ctl break` reaches only what the player can: stand on the arena floor first.
+ctl command "execute in minecraft:the_end run tp @s 0.5 100 3.5" >/dev/null
+ctl wait 4
+ctl command "execute in minecraft:the_end run setblock 2 100 3 enderio:conduit" >/dev/null
+ctl wait 4
+case "$(state 2 100 3)" in
+    enderio:conduit*) ;;
+    *) fail "F's conduit was not placed ($(state 2 100 3))" ;;
+esac
+ctl command "gamemode survival @s" >/dev/null
+ctl wait 2
+break_reply=$(ctl break 2 100 3)
+ctl command "gamemode creative @s" >/dev/null
+echo "  break reply: $(jq -c '{block, drops, items_left_on_ground}' <<<"$break_reply")"
+jq -e '.drops["enderio:conduit"] >= 1' <<<"$break_reply" >/dev/null \
+    || fail "the broken conduit dropped nothing: $break_reply"
+ctl wait 4
+dropped=$(ctl entities 8 minecraft:item | jq '[.entities[] | select(.item.item == "enderio:conduit")] | length')
+echo "  enderio:conduit item entities: $dropped"
+[ "$dropped" -ge 1 ] || fail "no enderio:conduit item entity after breaking one"
+
+echo "PASS: a conduit handed 5 stone from one chest to another only after its east side was set to insert and its west side's redstone control to always_active, its state showed both connections, a fresh conduit's never_active control extracted nothing, active_with_signal held the stone back until a redstone block supplied the signal and stopped again when it was removed, active_without_signal did the opposite, the basic conduit's first cycle moved exactly 32 items and the ender tier's exactly 64 (the jar-data rates), chests with no conduit / an unconfigured conduit / a full target moved nothing, and a broken conduit dropped itself"

@@ -2,8 +2,10 @@
 // `crate::game::enderio`). No game access lives here.
 //
 // Upstream's item conduit (`ItemConduit`) moves `transfer_rate` items per
-// network cycle, a cycle being `ticks_per_cycle` game ticks: the defaults are
-// 4 items every 20 ticks. Its connections are per side, and so is the
+// network cycle, a cycle being `ticks_per_cycle` game ticks. The values that
+// ship in the jar's conduit data are 32 items every 20 ticks for the basic
+// item conduit (see [`ConduitTier`]); 4 per 20 ticks is only the codec
+// fallback for absent data. Its connections are per side, and so is the
 // configuration: `ItemConduitConnectionConfig.DEFAULT` extracts from every
 // connected side, inserts nowhere until the player enables insertion on a
 // side in the conduit's screen, and does not round-robin between insert
@@ -25,11 +27,99 @@ pub const EAST: Face = 5;
 /// `Direction.values()`'s names, which are also the block's state properties.
 pub const FACE_NAMES: [&str; FACE_COUNT] = ["down", "up", "north", "south", "west", "east"];
 
-/// Upstream `ItemConduit`'s `transfer_rate` default: items per cycle.
-pub const SPEED: u32 = 4;
+/// One item-conduit tier's transfer budget: how many items one extracting
+/// side moves per cycle, and how many game ticks a cycle lasts.
+///
+/// The values are the jar's own conduit data (`enderio-8.2.12-beta.jar`,
+/// measured 2026-12-11), not the codec defaults:
+///
+/// | data file | `transfer_rate` | `ticks_per_cycle` |
+/// |---|---|---|
+/// | `data/enderio/enderio/conduit/item.json` (`enderio:item`) | 32 | absent → codec default 20 |
+/// | `data/enderio/enderio/conduit/enhanced_item.json` (`enderio:enhanced_item`) | 64 | absent → codec default 20 |
+/// | `data/enderio/enderio/conduit/ender_item.json` (`enderio:ender_item`) | 64 | 10 |
+///
+/// Upstream's recipes name the same three types: `item_conduit.json` →
+/// `enderio:item`, `energetic_item_conduit.json` → `enderio:enhanced_item`,
+/// `vibrant_item_conduit.json` → `enderio:ender_item`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConduitTier {
+    /// The conduit type's id, as upstream's data and recipes name it.
+    pub id: &'static str,
+    /// Items one extracting side moves per cycle (upstream `transfer_rate`).
+    pub transfer_rate: u32,
+    /// Game ticks per cycle (upstream `ticks_per_cycle`).
+    pub ticks_per_cycle: u64,
+}
 
-/// Upstream `ItemConduit`'s `ticks_per_cycle` default: game ticks per cycle.
-pub const CYCLE_TICKS: u64 = 20;
+impl ConduitTier {
+    /// The tier a name or id names: the full `enderio:…` ids, the short forms
+    /// (`item`, `enhanced_item`, `ender_item`), and the recipe names
+    /// (`basic`, `energetic`, `vibrant`). Anything else is no shipped tier.
+    pub fn named(text: &str) -> Option<Self> {
+        match text {
+            "enderio:item" | "item" | "basic" => Some(TIER_ITEM),
+            "enderio:enhanced_item" | "enhanced_item" | "energetic" => Some(TIER_ENHANCED_ITEM),
+            "enderio:ender_item" | "ender_item" | "vibrant" => Some(TIER_ENDER_ITEM),
+            _ => None,
+        }
+    }
+
+    /// The tier `id` names, or [`CODEC_FALLBACK_TIER`] when it names none.
+    ///
+    /// The fallback applies **only when the tier data is absent or unknown**
+    /// (a damaged or foreign save): it is upstream `ItemConduit.CODEC`'s
+    /// pre-8.x fallback (`optionalFieldOf("transfer_rate", 4)`, ticks default
+    /// 20), which the shipped jar data above overrides for every real tier.
+    pub fn named_or_fallback(id: &str) -> Self {
+        Self::named(id).unwrap_or(CODEC_FALLBACK_TIER)
+    }
+}
+
+/// The basic item conduit, from `data/enderio/enderio/conduit/item.json`:
+/// `"transfer_rate": 32`, no `ticks_per_cycle` (codec default 20).
+pub const TIER_ITEM: ConduitTier = ConduitTier {
+    id: "enderio:item",
+    transfer_rate: 32,
+    ticks_per_cycle: 20,
+};
+
+/// The enhanced (energetic-recipe) item conduit, from
+/// `data/enderio/enderio/conduit/enhanced_item.json`: `"transfer_rate": 64`,
+/// no `ticks_per_cycle` (codec default 20).
+pub const TIER_ENHANCED_ITEM: ConduitTier = ConduitTier {
+    id: "enderio:enhanced_item",
+    transfer_rate: 64,
+    ticks_per_cycle: 20,
+};
+
+/// The ender (vibrant-recipe) item conduit, from
+/// `data/enderio/enderio/conduit/ender_item.json`: `"transfer_rate": 64`,
+/// `"ticks_per_cycle": 10`.
+pub const TIER_ENDER_ITEM: ConduitTier = ConduitTier {
+    id: "enderio:ender_item",
+    transfer_rate: 64,
+    ticks_per_cycle: 10,
+};
+
+/// Every item-conduit tier the jar ships, in ascending order.
+pub const TIERS: [ConduitTier; 3] = [TIER_ITEM, TIER_ENHANCED_ITEM, TIER_ENDER_ITEM];
+
+/// Upstream `ItemConduit.CODEC`'s fallback for absent tier data: 4 items per
+/// 20-tick cycle. Used only when a tier id is present but names no shipped
+/// tier; a conduit with no tier data at all is the basic item conduit
+/// ([`TIER_ITEM`]), which is what this port places.
+pub const CODEC_FALLBACK_TIER: ConduitTier = ConduitTier {
+    id: "",
+    transfer_rate: 4,
+    ticks_per_cycle: 20,
+};
+
+/// The codec fallback's transfer rate (see [`CODEC_FALLBACK_TIER`]).
+pub const FALLBACK_SPEED: u32 = CODEC_FALLBACK_TIER.transfer_rate;
+
+/// The codec fallback's cycle length (see [`CODEC_FALLBACK_TIER`]).
+pub const FALLBACK_CYCLE_TICKS: u64 = CODEC_FALLBACK_TIER.ticks_per_cycle;
 
 /// Upstream `RedstoneControl` (`api/io/RedstoneControl`): how a side's own
 /// redstone signal gates what it does. The item conduit applies it to
@@ -176,6 +266,8 @@ pub struct ConduitConfig {
     round_robin: bool,
     /// The redstone control of each face's extraction, in face order.
     extract_control: [RedstoneControl; FACE_COUNT],
+    /// The conduit's tier: whose jar-data rate and cycle its extraction uses.
+    tier: ConduitTier,
 }
 
 impl Default for ConduitConfig {
@@ -196,6 +288,9 @@ impl ConduitConfig {
             extract: ALL_FACES,
             round_robin: false,
             extract_control: [RedstoneControl::NeverActive; FACE_COUNT],
+            // This port places the basic item conduit, so a fresh conduit is
+            // `enderio:item` at its jar-data rate (32 per 20 ticks).
+            tier: TIER_ITEM,
         }
     }
 
@@ -209,6 +304,12 @@ impl ConduitConfig {
 
     pub fn round_robin(&self) -> bool {
         self.round_robin
+    }
+
+    /// The conduit's tier: the per-cycle budget and cycle length its
+    /// extracting sides use.
+    pub fn tier(&self) -> ConduitTier {
+        self.tier
     }
 
     /// The redstone control of `face`'s extraction.
@@ -247,6 +348,11 @@ impl ConduitConfig {
         }
     }
 
+    /// The conduit at another tier (its saved rate and cycle follow).
+    pub fn with_tier(self, tier: ConduitTier) -> Self {
+        ConduitConfig { tier, ..self }
+    }
+
     /// `face`'s extraction under `control`.
     pub fn with_extract_control(mut self, face: Face, control: RedstoneControl) -> Self {
         if face < FACE_COUNT {
@@ -263,6 +369,7 @@ impl ConduitConfig {
             extract: i32::from(self.extract),
             round_robin: self.round_robin,
             extract_control: std::array::from_fn(|face| self.extract_control[face].saved()),
+            tier: self.tier.id.to_string(),
         }
     }
 
@@ -282,13 +389,17 @@ impl ConduitConfig {
             extract_control: std::array::from_fn(|face| {
                 RedstoneControl::from_saved(saved.extract_control[face])
             }),
+            // An id naming no shipped tier reads as the codec fallback
+            // (4 per 20 ticks); an absent tier never reaches here, because
+            // the glue reads a missing key as the basic item conduit.
+            tier: ConduitTier::named_or_fallback(&saved.tier),
         }
     }
 }
 
 /// A conduit's saved configuration: the two side masks and the round-robin
-/// flag of slice 1, plus one redstone-control id per side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// flag of slice 1, one redstone-control id per side, and the tier id.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Saved {
     /// The insert mask, one bit per face.
     pub insert: i32,
@@ -297,6 +408,9 @@ pub struct Saved {
     pub round_robin: bool,
     /// The redstone-control ids of the six faces, in face order.
     pub extract_control: [i32; FACE_COUNT],
+    /// The conduit tier's id (`enderio:item` and up); an unknown id reads as
+    /// the codec fallback in [`ConduitConfig::from_saved`].
+    pub tier: String,
 }
 
 /// `mask` with `face`'s bit set or cleared.
@@ -352,11 +466,14 @@ pub fn insert_order(ports: &[Port], cycle: u64, round_robin: bool) -> Vec<usize>
     order
 }
 
-/// Whether this tick is the network's cycle tick. `phase` spreads a level's
+/// Whether this tick is a cycle tick for `tier`. `phase` spreads a level's
 /// networks over the cycle (upstream's `tickOffset`), so they do not all move
-/// items on the same tick.
-pub fn is_cycle_tick(game_time: u64, phase: u64) -> bool {
-    game_time.wrapping_add(phase).is_multiple_of(CYCLE_TICKS)
+/// items on the same tick; it is taken modulo the tier's own cycle length.
+pub fn is_cycle_tick(game_time: u64, phase: u64, tier: ConduitTier) -> bool {
+    tier.ticks_per_cycle > 0
+        && game_time
+            .wrapping_add(phase)
+            .is_multiple_of(tier.ticks_per_cycle)
 }
 
 #[cfg(test)]
@@ -414,6 +531,7 @@ mod tests {
                 extract: 0b11_1111,
                 round_robin: false,
                 extract_control: never,
+                tier: TIER_ITEM.id.to_string(),
             }),
             ConduitConfig::new()
         );
@@ -423,6 +541,7 @@ mod tests {
                 extract: -1,
                 round_robin: false,
                 extract_control: [9; FACE_COUNT],
+                tier: TIER_ITEM.id.to_string(),
             }),
             ConduitConfig::new()
         );
@@ -536,7 +655,7 @@ mod tests {
             .with_insert(SOUTH, true);
         let saved = config.saved();
         assert_eq!(saved.extract_control, [0, 1, 2, 3, 3, 3]);
-        assert_eq!(ConduitConfig::from_saved(saved), config);
+        assert_eq!(ConduitConfig::from_saved(saved.clone()), config);
         // A damaged id reads as the fresh default rather than an arbitrary mode.
         let damaged = Saved {
             extract_control: [7, -2, 2, 3, 3, 3],
@@ -646,17 +765,107 @@ mod tests {
     }
 
     #[test]
-    fn a_network_cycles_once_every_twenty_ticks() {
-        assert!(is_cycle_tick(0, 0));
-        assert!(!is_cycle_tick(1, 0));
-        assert!(is_cycle_tick(20, 0));
-        assert!(is_cycle_tick(19, 1));
-        assert!(!is_cycle_tick(20, 1));
+    fn a_network_cycles_once_every_tier_cycle_length() {
+        // Basic and enhanced conduits cycle every 20 ticks (their data files
+        // carry no `ticks_per_cycle`, so the codec default stands); the ender
+        // conduit cycles every 10 (`ender_item.json` `"ticks_per_cycle": 10`).
+        assert!(is_cycle_tick(0, 0, TIER_ITEM));
+        assert!(!is_cycle_tick(1, 0, TIER_ITEM));
+        assert!(is_cycle_tick(20, 0, TIER_ITEM));
+        assert!(is_cycle_tick(19, 1, TIER_ITEM));
+        assert!(!is_cycle_tick(20, 1, TIER_ITEM));
+        assert!(is_cycle_tick(10, 0, TIER_ENDER_ITEM));
+        assert!(is_cycle_tick(20, 0, TIER_ENDER_ITEM));
+        assert!(!is_cycle_tick(15, 0, TIER_ENDER_ITEM));
+        assert!(is_cycle_tick(9, 1, TIER_ENDER_ITEM));
     }
 
     #[test]
-    fn the_speed_is_four_items_per_twenty_tick_cycle() {
-        assert_eq!(SPEED, 4, "upstream `transfer_rate` default");
-        assert_eq!(CYCLE_TICKS, 20, "upstream `ticks_per_cycle` default");
+    fn the_tier_table_is_the_jars_shipped_conduit_data() {
+        // Measured from `enderio-8.2.12-beta.jar` (2026-12-11):
+        // `data/enderio/enderio/conduit/item.json` -> 32, ticks absent (20);
+        // `enhanced_item.json` -> 64, ticks absent (20);
+        // `ender_item.json` -> 64 @ 10. No other item tier ships.
+        assert_eq!(
+            TIERS,
+            [
+                ConduitTier {
+                    id: "enderio:item",
+                    transfer_rate: 32,
+                    ticks_per_cycle: 20,
+                },
+                ConduitTier {
+                    id: "enderio:enhanced_item",
+                    transfer_rate: 64,
+                    ticks_per_cycle: 20,
+                },
+                ConduitTier {
+                    id: "enderio:ender_item",
+                    transfer_rate: 64,
+                    ticks_per_cycle: 10,
+                },
+            ]
+        );
+        // The codec fallback is for absent data only: 4 per 20 ticks.
+        assert_eq!(CODEC_FALLBACK_TIER.transfer_rate, 4);
+        assert_eq!(CODEC_FALLBACK_TIER.ticks_per_cycle, 20);
+        assert_eq!(FALLBACK_SPEED, 4);
+        assert_eq!(FALLBACK_CYCLE_TICKS, 20);
+    }
+
+    #[test]
+    fn tier_names_resolve_and_unknown_data_takes_the_fallback() {
+        assert_eq!(ConduitTier::named("enderio:item"), Some(TIER_ITEM));
+        assert_eq!(ConduitTier::named("item"), Some(TIER_ITEM));
+        assert_eq!(ConduitTier::named("basic"), Some(TIER_ITEM));
+        assert_eq!(
+            ConduitTier::named("enderio:enhanced_item"),
+            Some(TIER_ENHANCED_ITEM)
+        );
+        assert_eq!(ConduitTier::named("energetic"), Some(TIER_ENHANCED_ITEM));
+        assert_eq!(
+            ConduitTier::named("enderio:ender_item"),
+            Some(TIER_ENDER_ITEM)
+        );
+        assert_eq!(ConduitTier::named("vibrant"), Some(TIER_ENDER_ITEM));
+        assert_eq!(ConduitTier::named("enderio:fluid"), None);
+        assert_eq!(
+            ConduitTier::named_or_fallback("enderio:fluid"),
+            CODEC_FALLBACK_TIER
+        );
+        assert_eq!(ConduitTier::named_or_fallback(""), CODEC_FALLBACK_TIER);
+    }
+
+    #[test]
+    fn the_default_item_conduit_moves_the_jar_datas_rate_per_cycle() {
+        // The jar's shipped data (`data/enderio/enderio/conduit/item.json`) sets
+        // `"transfer_rate": 32` for the basic item conduit, overriding the codec
+        // fallback of 4; `ticks_per_cycle` is absent there, so the codec default
+        // of 20 stands. A default conduit must therefore move 32 per 20 ticks:
+        // this assertion read `left: 4` against the old `SPEED = 4` fallback.
+        let fresh = ConduitConfig::new();
+        assert_eq!(fresh.tier(), TIER_ITEM);
+        assert_eq!(
+            fresh.tier().transfer_rate,
+            32,
+            "jar-data rate for `enderio:item`"
+        );
+        assert_eq!(fresh.tier().ticks_per_cycle, 20);
+    }
+
+    #[test]
+    fn a_conduits_tier_round_trips_and_damaged_data_takes_the_fallback() {
+        let config = ConduitConfig::new().with_tier(TIER_ENDER_ITEM);
+        let saved = config.saved();
+        assert_eq!(saved.tier, "enderio:ender_item");
+        assert_eq!(ConduitConfig::from_saved(saved.clone()), config);
+        // A present-but-unknown tier id is absent data: the codec fallback.
+        let damaged = Saved {
+            tier: "enderio:made_up".to_string(),
+            ..saved
+        };
+        let restored = ConduitConfig::from_saved(damaged);
+        assert_eq!(restored.tier(), CODEC_FALLBACK_TIER);
+        assert_eq!(restored.tier().transfer_rate, 4);
     }
 }

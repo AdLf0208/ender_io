@@ -7,7 +7,8 @@
 //! This slice keeps the per-side configuration in the block entity's saved compound (as
 //! upstream's node data is), draws the connection state as the block's six boolean properties,
 //! and does the moving after the level's tick: every cycle, each extracting side hands up to
-//! [`SPEED`] items to the network's inserting sides.
+//! its conduit tier's jar-data `transfer_rate` ([`ConduitTier`]) items to the network's
+//! inserting sides.
 //!
 //! The rules live in [`crate::runtime`] and are tested without the game; this file reads the
 //! world, calls those rules and writes the result back. The SDK cannot enumerate a level's block
@@ -24,8 +25,8 @@ use mod_api::{
 };
 
 use crate::runtime::{
-    CYCLE_TICKS, ConduitConfig, FACE_COUNT, FACE_NAMES, Face, Neighbour, Port, RedstoneControl,
-    SPEED, Saved, connection_bits, face_named, face_normal, insert_order, is_connected,
+    ConduitConfig, ConduitTier, FACE_COUNT, FACE_NAMES, Face, Neighbour, Port, RedstoneControl,
+    Saved, TIER_ITEM, connection_bits, face_named, face_normal, insert_order, is_connected,
     is_cycle_tick, ports,
 };
 
@@ -36,6 +37,7 @@ pub(crate) const CONDUIT: &str = "enderio:conduit";
 pub(crate) const USAGE_INFO: &str = "Usage: /enderio info <x> <y> <z>";
 pub(crate) const USAGE_CONFIG: &str =
     "Usage: /enderio config <x> <y> <z> <side> <insert|extract|round|redstone> <on|off|mode>";
+pub(crate) const USAGE_TIER: &str = "Usage: /enderio tier <x> <y> <z> <tier>";
 pub(crate) const NO_CONDUIT: &str = "No conduit there.";
 
 type Pos = [i32; 3];
@@ -80,7 +82,21 @@ fn read_config(nbt: &Compound) -> ConduitConfig {
         extract: int(nbt, "extract").unwrap_or(i32::from(DEFAULT_EXTRACT)),
         round_robin: int(nbt, "roundRobin").unwrap_or(0) != 0,
         extract_control: extract_controls(nbt),
+        tier: tier_id(nbt),
     })
+}
+
+/// The saved tier id. Absent or not a string (a world saved before tiers
+/// existed) reads as the basic item conduit — the only tier this port places
+/// as an item, so it is the tier a conduit with no tier data is. A present
+/// but unknown id falls through to [`ConduitConfig::from_saved`], which reads
+/// it as the codec fallback (the fallback applies only when data is absent
+/// or names no shipped tier).
+fn tier_id(nbt: &Compound) -> String {
+    match tag(nbt, "tier") {
+        Some(Tag::String(text)) => text.to_string_lossy(),
+        _ => TIER_ITEM.id.to_string(),
+    }
 }
 
 /// The six per-side redstone-control ids, in face order. Absent (a 0.2.1 world), the wrong
@@ -104,6 +120,7 @@ fn write_config(nbt: &mut Compound, config: &ConduitConfig) {
         "extractControl",
         Tag::IntArray(saved.extract_control.to_vec()),
     );
+    put(nbt, "tier", Tag::String(saved.tier.as_str().into()));
 }
 
 /// The faces a predicate picks, as `north,south`.
@@ -159,6 +176,23 @@ fn redstone_line(config: &ConduitConfig) -> String {
     } else {
         format!("Conduit: redstone {}", modes.join(","))
     }
+}
+
+/// `/enderio info`'s tier line: the conduit's tier id and its jar-data budget.
+fn tier_line(config: &ConduitConfig) -> String {
+    let tier = config.tier();
+    format!(
+        "Conduit: tier {} {} per {} ticks",
+        tier.id, tier.transfer_rate, tier.ticks_per_cycle
+    )
+}
+
+/// `/enderio tier`'s confirmation.
+fn tier_set_line(tier: ConduitTier) -> String {
+    format!(
+        "Conduit: tier now {} ({} per {} ticks)",
+        tier.id, tier.transfer_rate, tier.ticks_per_cycle
+    )
 }
 
 /// One `/enderio config` write, parsed before the conduit is touched so a typo cannot leave a
@@ -428,22 +462,25 @@ fn endpoints(
 }
 
 /// A network cycle's phase, from the lowest conduit's position: it spreads a level's networks
-/// over the cycle as upstream's `tickOffset` does.
-fn phase_of(conduits: &[Pos]) -> u64 {
+/// over the cycle as upstream's `tickOffset` does. Taken modulo the extracting
+/// conduit tier's own cycle length.
+fn phase_of(conduits: &[Pos], ticks_per_cycle: u64) -> u64 {
     let Some([x, y, z]) = conduits.first().copied() else {
         return 0;
     };
-    (i64::from(x) + i64::from(y) + i64::from(z)).rem_euclid(CYCLE_TICKS as i64) as u64
+    (i64::from(x) + i64::from(y) + i64::from(z)).rem_euclid(ticks_per_cycle as i64) as u64
 }
 
-/// Move items in one network for one cycle: each extracting side hands up to [`SPEED`] items to
-/// the inserting sides, in the order its configuration gives. An inventory that has room takes
-/// the items; the next one gets what is left, as upstream walks its insert paths.
+/// Move items in one network for one cycle: each extracting side hands up to
+/// its conduit tier's jar-data `transfer_rate` items to the inserting sides,
+/// in the order its configuration gives, on its tier's own cycle ticks. An
+/// inventory that has room takes the items; the next one gets what is left,
+/// as upstream walks its insert paths.
 fn tick_network(
     host: &mut dyn ServerHost,
     level: LevelRef,
     conduits: &[Pos],
-    cycle: u64,
+    game_time: u64,
     conduit: BlockKey,
 ) {
     let ends = endpoints(host, level, conduits, conduit);
@@ -451,6 +488,14 @@ fn tick_network(
         if !source.port.extract {
             continue;
         }
+        let Some(source_config) = config_at(host, level, source.conduit, conduit) else {
+            continue;
+        };
+        let tier = source_config.tier();
+        if !is_cycle_tick(game_time, phase_of(conduits, tier.ticks_per_cycle), tier) {
+            continue;
+        }
+        let cycle = game_time / tier.ticks_per_cycle;
         let insert: Vec<Endpoint> = ends
             .iter()
             .copied()
@@ -465,13 +510,12 @@ fn tick_network(
             continue;
         }
         let ports: Vec<Port> = insert.iter().map(|endpoint| endpoint.port).collect();
-        let round_robin = config_at(host, level, source.conduit, conduit)
-            .is_some_and(|config| config.round_robin());
+        let round_robin = source_config.round_robin();
         let (from_pos, from_face) = (beside(source.conduit, source.face), source.face);
         let Some(from) = inventory(host, level, from_pos, from_face) else {
             continue;
         };
-        let mut budget = SPEED;
+        let mut budget = tier.transfer_rate;
         for index in insert_order(&ports, cycle, round_robin) {
             if budget == 0 {
                 break;
@@ -510,7 +554,6 @@ pub(crate) fn on_level_tick_post(
         return;
     };
     let game_time = game_time.max(0) as u64;
-    let cycle = game_time / CYCLE_TICKS;
     let mut done: BTreeSet<Pos> = BTreeSet::new();
     for pos in queued {
         if done.contains(&pos) || level.block(host, pos) != Some(conduit) {
@@ -521,9 +564,9 @@ pub(crate) fn on_level_tick_post(
             let bits = connection_bits(neighbours(host, level, member, conduit));
             show_connections(host, level, member, bits);
         }
-        if is_cycle_tick(game_time, phase_of(&network)) {
-            tick_network(host, level, &network, cycle, conduit);
-        }
+        // Each extracting side gates itself on its own tier's cycle ticks
+        // inside `tick_network` (basic/enhanced 20, ender 10).
+        tick_network(host, level, &network, game_time, conduit);
         done.extend(network);
     }
 }
@@ -532,19 +575,24 @@ fn feedback(host: &mut dyn ServerHost, line: &str) {
     let _ = host.commands().feedback(Text::literal(line));
 }
 
-/// Declare `/enderio config` and `/enderio info`, both operator-only (level 2).
+/// Declare `/enderio config`, `/enderio info` and `/enderio tier`, all operator-only
+/// (level 2).
 ///
-/// `config` writes a conduit's per-side extraction and insertion, and `info` reads the same
-/// configuration, at coordinates the caller chooses: the review of 2026-11-18 found that a
-/// level-0 registration let any player redirect another player's item transfers from any
-/// distance. Upstream's own controls are its conduit screen and probe, which are not ported,
-/// so both commands are operator diagnostics.
+/// `config` writes a conduit's per-side extraction and insertion, `tier` writes which
+/// jar-data tier the conduit extracts at, and `info` reads the same configuration, at
+/// coordinates the caller chooses: the review of 2026-11-18 found that a level-0
+/// registration let any player redirect another player's item transfers from any
+/// distance. Upstream's own controls are its conduit screen and probe, which are not
+/// ported, so all three commands are operator diagnostics. Upstream's tiers arrive as
+/// the placed stack's `enderio:conduit` component; this port places one basic item
+/// conduit, so the tier is set the same operator way the toggles are.
 pub(crate) fn declare_commands(commands: &mut Vec<Command>) {
     commands.push(Command::op(
         "enderio config <pos:block_pos> <side:word> <option:word> <value:word>",
         2,
     ));
     commands.push(Command::op("enderio info <pos:block_pos>", 2));
+    commands.push(Command::op("enderio tier <pos:block_pos> <tier:word>", 2));
 }
 
 /// The level a command runs in, after `execute in`.
@@ -565,13 +613,13 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
     let Some(action) = words.get(1).copied() else {
         return Flow::Continue;
     };
-    if !matches!(action, "info" | "config") {
+    if !matches!(action, "info" | "config" | "tier") {
         return Flow::Continue;
     }
-    let usage = if action == "info" {
-        USAGE_INFO
-    } else {
-        USAGE_CONFIG
+    let usage = match action {
+        "info" => USAGE_INFO,
+        "tier" => USAGE_TIER,
+        _ => USAGE_CONFIG,
     };
     let Some(CommandArgumentValue::BlockPos(pos)) = invocation.argument("pos") else {
         feedback(host, usage);
@@ -609,6 +657,41 @@ pub(crate) fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEv
             ),
         );
         feedback(host, &redstone_line(&config));
+        feedback(host, &tier_line(&config));
+        return Flow::Cancel;
+    }
+    if action == "tier" {
+        // Parsed before the conduit is looked up, so a typo cannot leave a
+        // half-applied write (the same rule `config`'s redstone value follows).
+        let Some(CommandArgumentValue::String(tier_text)) = invocation.argument("tier") else {
+            feedback(host, USAGE_TIER);
+            return Flow::Cancel;
+        };
+        let Some(tier) = ConduitTier::named(tier_text) else {
+            feedback(
+                host,
+                &format!(
+                    "Unknown conduit tier '{tier_text}': enderio:item, \
+                     enderio:enhanced_item or enderio:ender_item."
+                ),
+            );
+            return Flow::Cancel;
+        };
+        let Some(entity) = conduit_at(host, level, pos, conduit) else {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        };
+        let Some(mut data) = entity.data(host) else {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        };
+        let config = read_config(&data).with_tier(tier);
+        write_config(&mut data, &config);
+        if entity.replace_data(host, data).is_err() {
+            feedback(host, NO_CONDUIT);
+            return Flow::Cancel;
+        }
+        feedback(host, &tier_set_line(tier));
         return Flow::Cancel;
     }
     let Some(CommandArgumentValue::String(side)) = invocation.argument("side") else {
@@ -697,7 +780,7 @@ mod tests {
     fn the_conduit_commands_are_operator_only() {
         let mut commands = Vec::new();
         declare_commands(&mut commands);
-        assert_eq!(commands.len(), 2, "config and info");
+        assert_eq!(commands.len(), 3, "config, info and tier");
         for command in &commands {
             assert!(
                 command.usage.starts_with("enderio "),
@@ -720,6 +803,25 @@ mod tests {
             assert!(!config.insert(face), "face {face} inserts only when set");
         }
         assert!(!config.round_robin());
+        // No tier key (a pre-tier world): the basic item conduit at its
+        // jar-data rate, not the codec fallback.
+        assert_eq!(config.tier(), TIER_ITEM);
+        assert_eq!(config.tier().transfer_rate, 32);
+    }
+
+    #[test]
+    fn a_compound_with_an_unknown_tier_reads_the_codec_fallback() {
+        // Present-but-unknown tier data is the one case the fallback exists
+        // for: 4 items per 20 ticks (`ItemConduit.CODEC`'s pre-8.x defaults).
+        let mut nbt = Compound::new();
+        put(&mut nbt, "tier", Tag::String("enderio:made_up".into()));
+        let config = read_config(&nbt);
+        assert_eq!(config.tier().transfer_rate, 4);
+        assert_eq!(config.tier().ticks_per_cycle, 20);
+        // A non-string tier value is absent data: the basic item conduit.
+        let mut nbt = Compound::new();
+        put(&mut nbt, "tier", Tag::Int(3));
+        assert_eq!(read_config(&nbt).tier(), TIER_ITEM);
     }
 
     #[test]
@@ -730,7 +832,8 @@ mod tests {
             .with_extract(DOWN, false)
             .with_round_robin(true)
             .with_extract_control(UP, RedstoneControl::ActiveWithSignal)
-            .with_extract_control(WEST, RedstoneControl::AlwaysActive);
+            .with_extract_control(WEST, RedstoneControl::AlwaysActive)
+            .with_tier(crate::runtime::TIER_ENDER_ITEM);
         let mut nbt = Compound::new();
         write_config(&mut nbt, &config);
         assert_eq!(read_config(&nbt), config);
@@ -742,6 +845,11 @@ mod tests {
         assert_eq!(
             tag(&nbt, "extractControl"),
             Some(&Tag::IntArray(vec![3, 1, 3, 3, 0, 3]))
+        );
+        // The tier travels as its upstream id string.
+        assert_eq!(
+            tag(&nbt, "tier"),
+            Some(&Tag::String("enderio:ender_item".into()))
         );
     }
 
@@ -805,6 +913,20 @@ mod tests {
         assert_eq!(
             config_line("none", "north", true),
             "Conduit: config extract none; insert north; round robin on"
+        );
+        assert_eq!(USAGE_TIER, "Usage: /enderio tier <x> <y> <z> <tier>");
+        // The tier readout names the id and its jar-data budget.
+        assert_eq!(
+            tier_line(&ConduitConfig::new()),
+            "Conduit: tier enderio:item 32 per 20 ticks"
+        );
+        assert_eq!(
+            tier_line(&ConduitConfig::new().with_tier(crate::runtime::TIER_ENDER_ITEM)),
+            "Conduit: tier enderio:ender_item 64 per 10 ticks"
+        );
+        assert_eq!(
+            tier_set_line(crate::runtime::TIER_ENHANCED_ITEM),
+            "Conduit: tier now enderio:enhanced_item (64 per 20 ticks)"
         );
         assert_eq!(USAGE_INFO, "Usage: /enderio info <x> <y> <z>");
         assert_eq!(

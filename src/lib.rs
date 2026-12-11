@@ -5,7 +5,8 @@
 //! This slice keeps the per-side configuration in the block entity's saved compound (as
 //! upstream's node data is), draws the connection state as the block's six boolean properties,
 //! and moves the items at the end of the level's tick: every cycle, each extracting side hands
-//! up to [`runtime::SPEED`] items to the network's inserting sides. Each side's extraction is
+//! up to its conduit tier's jar-data `transfer_rate` items ([`runtime::TIER_ITEM`] is 32 per 20
+//! ticks, the basic tier this port places) to the network's inserting sides. Each side's extraction is
 //! gated by its own redstone control (`always_active`, `active_with_signal`,
 //! `active_without_signal`, or upstream's default `never_active`), read from the block's
 //! neighbour signal.
@@ -20,7 +21,7 @@
 //! | a placed conduit has a block entity | [`Hooks::register`]: `block_entity_type("conduit")` |
 //! | its tick | [`support::ConduitPart`] (`block_entity_ticks`, `block_entity_tick`) |
 //! | the connections and the transfer | [`Hooks::level_tick_post`] → [`support::on_level_tick_post`] |
-//! | `/enderio info|config` | [`Hooks::register_commands`], [`Hooks::run_mod_command`] |
+//! | `/enderio info|config|tier` | [`Hooks::register_commands`], [`Hooks::run_mod_command`] |
 pub mod runtime;
 
 mod support;

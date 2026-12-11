@@ -89,8 +89,9 @@ transfer, `/enderio info|config`.
 
 Not implemented (planned slices, see `FINDINGS.md`):
 
-1. item **filters** (extract/insert filter slots), **speed tiers**
-   (enhanced/vibrant item conduits), **priority** and **dye channels**;
+1. item **filters** (extract/insert filter slots), **priority** and **dye
+   channels**; (speed tiers' *values* are ported since 0.2.4 — the tier items
+   and recipes are still gap 3);
 2. the **conduit screen** (menu/slots/toggles) — the redstone control it
    configures **is ported** since 0.2.2 (`/enderio config … redstone <mode>`);
 3. the **bundle** (several types in one block), **facades**, the Yeta Wrench
@@ -693,3 +694,202 @@ Skills: superpowers/using-superpowers, brainstorming, writing-plans, test-driven
 > tests grew from 10 to 15 and the glue's from 10 to 12 (27 total). Package: 20 entries, **53,656 B**,
 > sha256 `50b385b1b648cfd837394b7444ac0e79e33fe1762601ddd4b579f99eaba516c0`; `check` exit 0, `fits
 > 0a875da` **made for**, `fits 0b14f8a` **fits**.
+
+## Recut at 11cd443 + conduit tier values (0.2.4, 2026-12-11)
+
+Pin **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). The 0.2.2 package named
+retired pin `0a875da…`, whose SDK assets answer 404, so it was unbuildable; every
+0.2.2-and-earlier evidence run above is **historical** and no claim below rests on it.
+
+**Repin.** `ports/tools/repin-port.sh enderio --bump patch` (dry-run printed first,
+`evidence/enderio/repin-11cd443/repin-dry-run.log`; apply log beside it): manifest
+`0a875da… → 11cd443…`, version `0.2.2 → 0.2.3`, `.horizon/sdk` restaged at the pin.
+Version arithmetic: **0.2.3** is the repin bump alone; the recorded defect fix below
+bumps once more, so the shipped package is **0.2.4** (`horizon-mod.toml` and
+`Cargo.toml` together).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+## Upstream defects fixed
+
+**The item conduit moved the codec fallback rate, not the shipped rate.** The jar's
+own conduit data (`enderio-8.2.12-beta.jar`, read 2026-12-11;
+`evidence/enderio/repin-11cd443/` derivation in the slice report) sets the basic
+item conduit's budget, and `ItemConduitTicker` uses `transferRatePerCycle()` as its
+per-cycle budget — but this port moved `SPEED = 4`, the **codec fallback for
+pre-8.x data** (`ItemConduit.CODEC`'s `optionalFieldOf("transfer_rate", 4)`), which
+the modern jar's data overrides. Measured, not guessed:
+
+| Jar data file | Tier id | `transfer_rate` | `ticks_per_cycle` |
+|---|---|---:|---:|
+| `data/enderio/enderio/conduit/item.json` | `enderio:item` | **32** | absent → codec default 20 |
+| `data/enderio/enderio/conduit/enhanced_item.json` | `enderio:enhanced_item` | **64** | absent → codec default 20 |
+| `data/enderio/enderio/conduit/ender_item.json` | `enderio:ender_item` | **64** | **10** |
+
+The recipes name the same three types (`item_conduit.json` → `enderio:item`,
+`energetic_item_conduit.json` → `enderio:enhanced_item`,
+`vibrant_item_conduit.json` → `enderio:ender_item`); no other item tier ships.
+What a user noticed: a conduit moved 4 items a second instead of 32 — eight times
+too slow.
+
+### The fix (this slice, gap 1's tier half)
+
+- `src/runtime.rs`: `ConduitTier { id, transfer_rate, ticks_per_cycle }` and the
+  `TIERS` table above (`TIER_ITEM` / `TIER_ENHANCED_ITEM` / `TIER_ENDER_ITEM`),
+  derived from the jar data files. `ConduitConfig` gains a `tier` (default
+  `TIER_ITEM` — the basic conduit this port places); the ticker's budget is the
+  extracting conduit's tier rate and its cycle gate is that tier's own
+  `ticks_per_cycle` (`is_cycle_tick(game_time, phase, tier)`).
+- **The fallback applies only when data is absent or unknown, stated
+  explicitly:** a present-but-unknown tier id reads as `CODEC_FALLBACK_TIER`
+  (4 per 20 ticks, upstream's codec fallback) via `ConduitTier::named_or_fallback`;
+  a conduit with **no** tier key at all (a pre-tier world) reads as the basic
+  item conduit, because that is the only tier this port places as an item.
+- `src/support.rs`: the tier id is saved in the block entity (`tier` string,
+  face-independent, beside `extractControl`); `/enderio info` prints
+  `Conduit: tier enderio:item 32 per 20 ticks`; **`/enderio tier <x> <y> <z> <tier>`**
+  (operator level 2, like the other two commands) sets it, refusing an unknown
+  tier before the conduit is touched. Upstream's tiers arrive as the placed
+  stack's `enderio:conduit` component; this port places one basic item conduit,
+  so the operator command stands in for the item/screen surface, recorded here
+  as a deviation, not hidden. Deviation also recorded: upstream additionally
+  caps each insert path by its own tier pair; this port applies only the
+  extracting side's budget (the observable per-cycle total is the extracting
+  tier's), and a mixed-tier network gates each source on its own tier.
+
+### Red → green (TDD)
+
+Red first, against the shipped `SPEED = 4` (`evidence/enderio/repin-11cd443/sdk-test-red.log`,
+exit 101):
+
+```
+test runtime::tests::the_default_item_conduit_moves_the_jar_datas_rate_per_cycle ... FAILED
+assertion `left == right` failed: jar-data `transfer_rate` for `enderio:item`
+  left: 4
+ right: 32
+test result: FAILED. 26 passed; 1 failed
+```
+
+Then the tier table, its names, the unknown-data fallback, the saved round-trip
+and the per-tier cycle lengths; green at **31 passed, 0 failed**
+(`sdk-test-green.log`). Baseline at the new pin before the change: 27 passed
+(`sdk-test-baseline.log`), so the repin itself broke nothing.
+
+### Ladder (pin `11cd443`, every step through `build-slot.sh`, `CARGO_INCREMENTAL=0`)
+
+Remote-forwarded with `BUILD_LOCAL` unset for test/clippy/fmt/build/check, as this
+port's ladder has run since the SDK migration. **Scoped local steps (the only
+`BUILD_LOCAL=1` uses): `fits` (and its log)** — the remote forwarder drops the
+local `HORIZON_SDK_BASE` channel and answers the sdk-11cd443 signature/404 error
+there (exit 2, `sdk-fits.log`); locally with
+`HORIZON_SDK_BASE=ports/_shared/sdk/11cd443/channel` it reports the pin
+(`sdk-fits-local.log`).
+
+| Step | Command | Result |
+|---|---|---|
+| baseline tests at the pin | `cargo test --offline` | **27 passed**, 0 failed — `sdk-test-baseline.log` |
+| tier red | `cargo test --offline` | **26 passed, 1 failed** (`left: 4, right: 32`), exit 101 — `sdk-test-red.log` |
+| tests | `cargo test --offline` | **31 passed**, 0 failed — `sdk-test-green.log` |
+| clippy | `cargo clippy --all-targets --offline -- -D warnings` | exit 0, 0 warnings — `sdk-fmt-clippy.log` (`CLIPPY_EXIT:0`) |
+| fmt | `cargo fmt --check` | exit 0 after the four shown reformats — `sdk-build.log` (`FMT_EXIT:0`) |
+| package ×2 | `rm -f Cargo.lock; cargo horizon-mod build`, twice | **byte-identical**, **57,067 B**, 20 entries, no `Cargo.lock` packed — `sdk-build.log`, `sdk-build-second-check-fits.log`, `sdk-entries.txt` |
+| check | `cargo horizon-mod check enderio.hmod` | `enderio 0.2.4 (native-mod, format native-1/11cd443…/e59da90…, for 26.3)`, 57,067 B, **exit 0** |
+| fits | `cargo horizon-mod fits enderio.hmod --build 11cd443` (local slot, channel above) | `11cd443 made for`, exit 0 — `sdk-fits-local.log` |
+| package sha256 | `sha256sum enderio.hmod` | `cc37ebc6db10975196ebda6c9f425e74f5edc2267b41d368b7844c86e59cc876` (both builds) |
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, insert/extract toggles | **tested** | e2e legs A–D at this pin (below) |
+| per-side redstone control (incl. fresh `never_active` = 0 moved) | **tested** | e2e A (default moves 0), G, H at this pin |
+| **tier transfer rates** (this slice) | **tested** | unit table + e2e E (basic first jump exactly 32), I (ender first jump exactly 64, bad tier refused) |
+| loot table (self-drop) | **tested** | e2e F at this pin |
+| `/enderio info|config|tier` | **tested** | parsed readouts in A, E, G, I; refusal lines in G, I |
+| item filters, priority, dye channels, self-feed | **not ported** | gap 1 remainder (next slice) |
+| tier items/recipes, bundle, facades, wrench/probe, waterlogging | **not ported** | gap 3; the tier *values* are ported, set by `/enderio tier` |
+| conduit screen | **not ported** | gap 2 (commands stand in, as before) |
+| energy/fluid/redstone conduits, machines, mobs/armour/items, alloy + conduit recipe | **not ported** | gaps 4–7, unchanged |
+| insert-path per-tier cap (upstream adjusts by the destination tier pair) | **not ported** | recorded deviation above; the extracting budget is exact |
+
+### In game at this pin (launcher-built game, `native-11cd443-10189a3d8b4c`, package 0.2.4)
+
+`ports/tools/launcher-game.sh run enderio` (one build-slot lease per leg;
+`launcher-build.log`). The 0.2.2 redstone legs A–D, G, H and the F loot leg
+were re-run at this pin unchanged, plus the tier legs E and I. No screenshot
+was taken: the assertions are parsed counts and chat lines, and the run is
+headless by design (no rendered output to look at — stated, not claimed).
+
+```
+== control: the same ids are unknown without this package ==
+  setblock reply: Unknown block type 'enderio:conduit'
+  conduit there: minecraft:air
+== A: ...
+  Conduit: links west,east
+  Conduit: redstone never_active on every side
+  conduit state: enderio:conduit[down=false,east=true,north=false,south=false,up=false,west=true]
+  source after: 0, target after: 5
+== E: the basic conduit moves exactly its jar-data rate (32 per cycle) ==
+  Conduit: tier enderio:item 32 per 20 ticks
+  first cycle jump: 32 (target was 0, source now 32 of 64)
+== G: ... unpowered: source 5, target 0 / powered: source 0, target 5 /
+     unpowered again with 5 more: source 5, target 5
+== H: ... unpowered: source 0, target 5 / powered with 5 more: source 5, target 5
+== I: a higher tier moves its own jar-data rate (ender 64 per 10-tick cycle) ==
+  bad tier reply: Unknown conduit tier 'fluid': enderio:item, enderio:enhanced_item or enderio:ender_item.
+  Conduit: tier now enderio:ender_item (64 per 10 ticks)
+  Conduit: tier enderio:ender_item 64 per 10 ticks
+  first cycle jump: 64 (target was 0, source now 64 of 128)
+== F: ... break reply: {"block":"minecraft:air","drops":{"enderio:conduit":1},...}
+PASS: ... EXIT:0        (evidence/enderio/repin-11cd443/e2e-launcher.log)
+```
+
+The first-jump deltas are **parsed inventory counts** (`ctl container` before
+and after, polled once per tick until the count first rises): exactly one
+cycle's budget lands in a single tick, so 32 proves the basic rate against
+both the old fallback (4) and a whole-stack move, and 64 proves the ender
+tier's own rate. The fresh conduit in A moved 0 under its default
+`never_active` control before any config was set. Fail-capable:
+`SELFTEST=1` flips A's assertion — `FAIL: SELFTEST: the source chest is
+empty (5 stone moved), so the check is alive` + `EXIT:1`
+(`e2e-launcher-selftest.log`), and the unmodded control game in the same
+default run refuses `enderio:conduit`.
+
+One harness failure was measured and kept, rename-preserved as
+`e2e-launcher-tierword-fail.log`: the first I-leg run typed the tier as
+`enderio:fluid`, and the command dispatcher's `word` argument carries no
+colon (`Expected whitespace to end one argument, but found trailing data`),
+so the harness died before any assertion. The fix is harness-only — short
+tier names, which `ConduitTier::named` accepts — and the code is unchanged
+between the two runs. **Stale logs:** a `find -size 0` over
+`evidence/enderio{,-e2e}` at the start and end of this slice found **0**
+zero-byte logs; nothing was regenerated or hand-edited, and the pre-existing
+logs are untouched.
+
+### Changelog (0.2.4)
+
+> **0.2.4 — recut at SDK `11cd443…` (mixins `e59da90…`, unchanged) and the conduit
+> rates corrected to the jar's own data.** A conduit now moves its tier's shipped
+> budget instead of the codec fallback of 4: 32 items per 20 ticks for the basic
+> item conduit, 64 per 20 for the enhanced, 64 per 10 for the ender — each
+> extracting side on its own tier's cycle. `/enderio info` prints the tier and
+> its rate; `/enderio tier <x> <y> <z> <tier>` sets it (operator command, standing
+> in for the tier items, which are not ported). The 4-per-20 fallback now applies
+> only to a present-but-unknown tier id. Package: 20 entries, **57,067 B**, sha256
+> `cc37ebc6db10975196ebda6c9f425e74f5edc2267b41d368b7844c86e59cc876`; `check` exit
+> 0, `fits 11cd443` made for.
+
+## Next slice
+
+Gap 1's remainder, in order (`## Slice boundary and gaps` item 1; FINDINGS
+"Next slices" item 1): **item filters** — per-side extract/insert filter lists
+saved in the conduit's block entity, set through the same operator-command
+stand-in the toggles use (`/enderio config … filter …`), with the ticker taking
+only filtered stacks on a filtered side. In-game assertion that proves it: a
+two-chest rig whose source holds 32 stone + 32 dirt and whose extract side
+filters stone — after exactly one basic cycle the target holds 32 stone and 0
+dirt (parsed `ctl container` counts), the mirror rig filtered to dirt moves the
+dirt instead, and an empty filter extracts everything (SELFTEST inversion
+fails). If the filter items/screen surface proves to block the command stand-in
+the way tiers did not, fall back to gap 2's screen slice and say so.
