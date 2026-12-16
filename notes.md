@@ -89,14 +89,16 @@ transfer, `/enderio info|config`.
 
 Not implemented (planned slices, see `FINDINGS.md`):
 
-1. item **priority** and **self-feed**; (dye channels are ported since 0.2.6
-   as per-side BE channels set by `/enderio channel`, default green; item
-   filters since 0.2.5; speed tiers' *values* since 0.2.4 — the tier items
-   and recipes are still gap 3);
-2. the **conduit screen** (menu/slots/toggles) — the redstone control it
-   configures **is ported** since 0.2.2 (`/enderio config … redstone <mode>`);
-3. the **bundle** (several types in one block), **facades**, the Yeta Wrench
-   and Conduit Probe, waterlogging;
+1. item **priority** and **self-feed** are ported (0.2.8 and 0.2.9; dye
+   channels since 0.2.6 as per-side BE channels set by `/enderio channel`,
+   default green; item filters since 0.2.5; speed tiers' *values* since
+   0.2.4, and the tier component + recipes since 0.2.11);
+2. the **conduit screen** — its boolean toggles (insert/extract/self-feed
+   per face, round robin) **are ported** since 0.2.10 (right-click the
+   conduit); its multi-state widgets (redstone/tier/channel/priority/
+   filters) remain operator commands;
+3. the **bundle** (several types in one block), **facades**, the Yeta Wrench,
+   waterlogging (the Conduit Probe is ported since 0.2.12);
 4. **energy, fluid and redstone conduits**;
 5. every **machine** (alloy smelter, sag mill, Stirling generator, soul
    binder, obelisks, …) with its menu and screen;
@@ -1216,18 +1218,1145 @@ parsed counts only, stated not claimed. **Stale logs:** `find -size 0` over
 > `2556cce6d5fbc8bef09cac156120e3fcd707fa7bc31bb5fd12e34a7a674dd6fc`;
 > `check` exit 0, `fits 11cd443` made for.
 
+## Recut at 7ec3f5b + item priority (0.2.8, 2026-12-15)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). The 0.2.6 package
+named retired pin `11cd443…`, so it was recut first: `repin-port.sh enderio
+--bump patch --apply` (manifest `0.2.6 → 0.2.7`, `.horizon/sdk` restaged at
+`7ec3f5b`; gate log and upstream derivation in
+`evidence/enderio/priority-0.2.8/`). Version arithmetic: **0.2.7** is the
+repin bump alone; the priority product below bumps once more, so the shipped
+package is **0.2.8** (`horizon-mod.toml` and `Cargo.toml` together, both
+verified unused against main's head 0.2.6 and the open-PR list).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed) — and a correction
+
+Repository `Team-EnderIO/EnderIO` at `a37478ee997f22567dd13630b0f5ad98ae084e98`
+(2026-12-15, shallow clone in `/tmp/opencode`, deleted after the findings;
+derivation dump: `evidence/enderio/priority-0.2.8/upstream-derivation.txt`).
+
+| Fact | Citation |
+|---|---|
+| One `priority` int per side config; `DEFAULT` priority 0; `withPriority` clamps `Math.min(9999, Math.max(-9999, p))` | `ItemConduitConnectionConfig.java:20-27,39,134-137` |
+| The ITEM type registers **no** plain `connectionComparator` (ENERGY does); it registers a `PriorityConnectionPathComparator` keyed on the config priority of `path.end()` | `EIOConduitTypes.java:68-71` (ITEM) vs `:38-47` (ENERGY) |
+| That comparator orders higher priority first, then falls back to path length / Manhattan distance | `PriorityConnectionPathComparator.java:34-36`; `DefaultConnectionPathComparator` |
+| `ConduitNetworkImpl.sortConnectionLists` sorts the three path lists by it; the plain extract list is only sorted when a basic comparator exists (null for ITEM) | `ConduitNetworkImpl.java:541-557` |
+| The ticker walks `network.extractConnections(channel)` (insertion order for ITEM) and, per extract, `network.insertConnectionsFrom(extract)` — paths **ending at the insert side** | `ItemConduitTicker.java:44-47` |
+| Upstream's gametest `itemConduitManualPriority`: "prioritise highest priority container first, before closest" — `withPriority(2)` on the **insert** end, item lands there | `ItemConduitTests.java:113-135` |
+
+**Correction to the previous tail's rig sketch:** the tail proposed ordering
+*extract* sides. For the item type upstream does not do that — priority
+orders the insert destinations a path ends at (the gametest sets it on the
+insert end). This slice ports that behaviour; the tail's two-source
+extract-order rig is not built because upstream would not pass it. The
+clamp, the saved field and the priority-0 control from the tail all stand.
+
+### The change
+
+- `src/runtime.rs`: `PRIORITY_MIN`/`PRIORITY_MAX` (−9999/9999) and
+  `clamp_priority`; `ConduitConfig` gains `priorities` (default 0),
+  `priority(face)` and `with_priority(face, value)` (clamped, upstream's
+  `withPriority`); `Saved.priorities` round-trips it (`from_saved` clamps a
+  damaged value); `Port` carries the side's priority; `insert_order`
+  stable-sorts insert destinations by priority descending, then applies
+  the round-robin rotation to the sorted list (upstream rotates its sorted
+  `insertPaths`).
+- `src/support.rs`: the array saves in the block entity as `priority`
+  (absent/wrong shape = all zero, so a 0.2.6 world reads as default);
+  **`/enderio priority <x> <y> <z> <side> <value>`** (operator level 2,
+  typed `integer` argument) sets one clamped — an unknown side is refused
+  pre-write and the confirmation prints the clamped value saved;
+  `/enderio info` prints `Conduit: priorities …` (or `priorities 0 on
+  every side`).
+- Recorded deviation: upstream's tie fallback is path length then
+  Manhattan distance; this port keeps list (conduit/face) order on equal
+  priorities. Equal-priority rigs in this port's networks have no
+  length/distance spread to observe, and leg P pins the both-zero order.
+  The priority screen buttons (gap 2) stay `blocked(screen)` — the command
+  is the stand-in, as with tier/filter/channel.
+
+### Red → green (TDD, hosted)
+
+Baseline quoted from the 0.2.6 section: **41 passed** at `11cd443`. RED
+first, hosted (`gh-slice` run **49605616726**, ladder `EXIT:101`):
+`43 passed; 2 failed` — `insert_order_puts_the_highest_priority_destination_first`
+(`left: [0, 1, 2]`, `right: [1, 0, 2]`) and
+`round_robin_rotates_the_priority_sorted_order` (`left: [0, 1, 2]`,
+`right: [1, 2, 0]`), with `insert_order` still ignoring priority
+(`evidence/enderio/priority-0.2.8/sdk-test-red.log`). The first red attempt
+(run 49599677295) died at `fmt` EXIT:1 before the tests ran; kept as
+`sdk-fmt-firstattempt.log`, formatting fixed locally. One compile fix in
+the new command branch (`*value`, run 49608011066 E0308) and one harness
+flake (run 49617772647: SELFTEST leg died at the control leg's
+`rm -rf` under `set -e` while the game flushed saves — EXIT:1 without
+reaching leg O; kept in `run-49617772647-selftest-flake/`, harness cleanup
+made `|| true` with a sleep) precede the green run. Green: **46 passed,
+0 failed** (run 49619917670).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full run=49619917670` (GH core 97%,
+Circle remaining 29631/30000). Test branch `test/github-actions-enderio`
+on `AdLf0208/ender_io` @ `1b421ffdb23957d1025a9d4a3c119298a1fc3537` carried
+the exact slice bytes (prepare adaptations: CLONE/PORT rewrite, RUN_SELFTEST=true).
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy (hosted ladder) | `EXIT:0` ×3 — **46 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build (released launcher 0.2.110, direct) | `native-7ec3f5b-7905a693d51d built and selected`, `EXIT:0` — `launcher-build.log` |
+| e2e default (hosted, headline legs A–P + F same run) | `PASS: …` + `EXIT:0` — `e2e-hosted-49619917670.log` |
+| SELFTEST inverted leg (hosted) | `FAIL: SELFTEST: the high-priority target holds 32 stone, so the check is alive` + `EXIT:1` — `e2e-hosted-selftest-49619917670.log` |
+| package ×2 (local bare `cargo horizon-mod build`, slots removed; same source bytes the hosted run built) | **byte-identical** (`cmp` clean), **68,624 B**, 20 entries, no `Cargo.lock` packed, version inside `0.2.8` |
+| check | `enderio 0.2.8 (native-mod, format native-1/7ec3f5b…/e59da90…, for 26.3)`, 68,624 B, **exit 0** |
+| fits | `7ec3f5b  made for`, exit 0 (local signed channel) — `sdk-fits-local.log` |
+| package sha256 | `bba47b24ebedac6a533fb92ad32ebe7503d99cebc897e173e5fb3b3ced620f80` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49619917670, `native-7ec3f5b-7905a693d51d`)
+
+The 0.2.6 legs (control, A–E, G, H, I, J/K/L, M/N, F) re-ran green in the
+same run, plus:
+
+```
+== O: a high-priority insert destination takes the first cycle ahead of the face-order destination ==
+  bad side reply: Unknown side 'sideways': down, up, north, south, west or east.
+  Conduit: south priority now 9999
+  Conduit: south priority now 10
+  Conduit: priorities south=10
+  first arrival: south 32, north 0; source 32 of 64
+== P: both priorities 0 keep face order (control) ==
+  Conduit: priorities 0 on every side
+  first arrival: north 32, south 0; source 32 of 64
+PASS: … EXIT:0        (evidence/enderio/priority-0.2.8/e2e-hosted-49619917670.log)
+```
+
+O is the fail-capable core, mirroring upstream's `itemConduitManualPriority`
+(one source, two insert containers, the later-in-face-order one carrying
+the priority): parsed `ctl container` counts show the first cycle's exact
+32 landing in the priority-10 south chest and none in the north chest,
+while P's both-zero rig lands its first 32 in the face-order north chest.
+`SELFTEST=1` (relocated from M to O, as M's relocation preceded it) inverts
+O's assertion after every earlier leg passes:
+`FAIL: SELFTEST: the high-priority target holds 32 stone, so the check is
+alive` + `EXIT:1`. The unmodded control game in the same default run refuses
+`enderio:conduit`. No screenshot: the run is headless by design, no frames
+were captured and the hosted run exported no `e2e-shots` artifact — stated,
+not claimed.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, toggles, redstone control, tier rates, loot | **tested** | e2e control + A–E, G, H, I, F at this pin |
+| per-side item filters | **tested** | J0, J, K, L at this pin |
+| per-side dye channels | **tested** | M, N at this pin |
+| **per-side priority (insert ordering, clamped)** | **tested** | O south=10 (20000→9999 clamp proved) takes 32 ahead of face-order north; P both-0 keeps face order; bad-side refusal; unit clamp/round-trip/rotation tests |
+| extract-side priority ordering (previous tail sketch) | **not upstream (corrected)** | ITEM has no connection comparator; ordering is by insert-end priority (gametest above) |
+| self-feed | **not ported** | gap 1 remainder (next slice) |
+| tier/filter items, conduit screen, dye picker | **not ported** | gaps 2–3; commands stand in |
+| bundle, facades, wrench/probe, waterlogging; energy/fluid/redstone conduits; machines, mobs/armour/items, alloy + recipe | **not ported** | gaps 3–7, unchanged |
+
+### Changelog (0.2.8)
+
+> **0.2.8 — recut at SDK `7ec3f5b…` (mixins `e59da90…`, unchanged) and
+> per-side item priority.** Each side now carries a priority (default 0,
+> clamped −9999..9999 as upstream's `withPriority`), saved in the conduit's
+> block entity and set by `/enderio priority <x> <y> <z> <side> <value>`;
+> `/enderio info` prints it. Insert destinations are tried highest-priority
+> first, as upstream's path comparator orders them (its gametest puts the
+> priority on the insert container), with the round-robin rotation applied
+> after the sort and equal priorities keeping face order. A conduit saved
+> before this version reads as priority 0 on every side. Package: 20
+> entries, **68,624 B**, sha256
+> `bba47b24ebedac6a533fb92ad32ebe7503d99cebc897e173e5fb3b3ced620f80`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Resume verification (provider-death resume, 2026-12-15)
+
+The session that produced the run above died on a provider rate limit after
+dispatching run **49608011066**, which completed as `conclusion=failure`
+(`gh run view`: completed, head `a8453d723…`; `unit.log` `error[E0308]` at
+line 82 — the `*value` compile fix noted in the red→green section). That run
+was superseded in the same campaign by the flake run 49617772647 (kept
+attempt, above) and the final green run **49619917670**; the resume session
+did **not** redispatch. Fresh checks on the resumed session:
+`gh-slice.sh await enderio 49608011066` → `conclusion=failure`;
+`gh-slice.sh await enderio 49619917670` → `conclusion=success`;
+`gh-slice.sh mirror enderio 49619917670` re-mirrored (verdict: `PASS: …` +
+`EXIT:0`, `FAIL: SELFTEST: the high-priority target holds 32 stone…` +
+`EXIT:1`; "no e2e-shots artifact — harness captured no frames", headless by
+design, stated not claimed). Merge state re-checked sparse:
+`gh pr list --search enderio` → `[]`; upstream `main` head is still 0.2.6
+(`kind=native-mod`, owners `["AdLf0208"]`) — 0.2.8 unused, Update route for
+the orchestrator, no PR action taken here. Gates re-run on the final bytes:
+`licence-gate.py`/`dispatch-gate.py` exit 0; `check-skills.py --notes
+ports/enderio --strict` PASS; `verify-sdk-package.py enderio` **1/1**
+(package 68,624 B, sha256 `bba47b24…620f80`, matches tree);
+`check-e2e-logs.py enderio --strict` → `logs=13 ok=13 missing-exit=0
+bad-exit=0` exit 0 — reaching that required renaming the kept flake attempt
+`e2e-selftest.log` → `selftest-attempt-49617772647.log` (content
+byte-identical, sha256 `e3b2f96c…474dad`, rename recorded in that
+directory's `verdict.txt`): it is an `EXIT:1` harness death with no `FAIL`
+verdict, not a final leg. Package duty re-proved locally:
+`sdk-build-resume.log`/`sdk-build-second-resume.log` (×2, `cmp` identical,
+68,624 B, sha256 `bba47b24…620f80` == deployed root file, version inside
+0.2.8, no `Cargo.lock` packed), `sdk-check-resume.log` exit 0,
+`sdk-fits-resume.log` `7ec3f5b made for` exit 0. Cleanup: no local
+`~/.cache/horizon-e2e/7ec3f5b/enderio` export cache, no `native-7ec3f5b-*`
+local version dir and no `target/*.per-port` existed (hosted-only slice;
+`gh run list` on `test/github-actions-enderio` shows all runs completed);
+deleted this session's `/tmp/opencode` build copy and
+`ports/enderio/target/horizon-mod` (68K). Delivered `.hmod`, evidence logs
+and the current-pin SDK channel were not touched.
+
+## Self-feed (0.2.9, 2026-12-15)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 1's
+remainder: upstream's per-side `isSelfFeed`, beside the priorities.
+Package **0.2.9** (was 0.2.8). Merge state at gate time, measured not
+assumed: PR **#2386** (`Update enderio 0.2.8`) is **open**, not merged,
+and `main`'s head is still 0.2.6 — so the brief's "0.2.8 landed" premise
+did not hold; **0.2.9 appears on neither `main` nor the open PR branch
+and is unused either way** (gate log:
+`evidence/enderio/selffeed-0.2.9/gate.log`). No PR action in this slice;
+the orchestrator appends 0.2.9 to #2386's branch.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Upstream semantics | `isSelfFeed` (default false) is read from the **extract** connection's config; the ticker skips an insert path ending at that same node+side unless on | `ItemConduitTicker.java:65,122-127`; `ItemConduitConnectionConfig.java:20-26,38,129-132` (clone `a37478ee…`, `upstream-derivation.txt`) |
+| Per-side flag persistence | expressible: one BE int mask beside `priority`, absent = 0 (off) | `support.rs` `read_config`/`write_config` priority shape |
+| Conduit tick read route | expressible: `tick_network`'s source endpoint carries the flag (`Port.self_feed` from `ports()`), the destination filter already identifies the self endpoint | `support.rs` tick filter (was hardcoded off) |
+| Slot-count readback | expressible: `ctl container` `slots[N]` parsed per slot in the e2e | `tools/e2e.sh` `slot_of` |
+| Move order (the crux) | pin `move_resources` extracts **first** (`resource.rs:651,656`), so same-handler self-feed would merge straight back and net zero — **unobservable**. Upstream inserts before the real extract (`ItemConduitTicker.java:76,150-155`): a full source slot's returned items spill to the next slot. Expressible with an insert-first self-move (`insert_any` + `extract` in one transaction) for the self endpoint only | pin `horizon-mod-vocab/src/content/resource.rs:538-571,591-668` |
+| Upstream gametest | none for self-feed (4 item-conduit gametests, none names it) | `ItemConduitTests.java:42,83,114,145` |
+
+So the slice is **not** `blocked(self-feed-observable)`: the rig below
+shows the slot difference, with the insert-first order doing the work.
+
+### The change
+
+- `src/runtime.rs`: `ConduitConfig.self_feed` mask (default 0),
+  `self_feed(face)`/`with_self_feed(face, on)`; `Saved.self_feed`
+  round-trips it (a damaged mask reads all-off); `Port.self_feed`
+  carries it per face; pure predicate `may_self_feed(extract_flag,
+  same_endpoint)` (off skips only the self path).
+- `src/support.rs`: the mask saves in the BE as `selfFeed` (absent = 0,
+  so a 0.2.8 world reads off everywhere); `/enderio config <x> <y> <z>
+  <side> selffeed <on|off>` (also `self_feed`, operator level 2, parsed
+  pre-write like redstone) sets one face; `/enderio info` prints
+  `Conduit: self-feed …`. `tick_network`'s destination filter takes the
+  self endpoint iff the **source** port's flag is on, and the self move
+  runs insert-first in one transaction (`move_self_feed`): insert into
+  the still-full handler, then extract the same amount from the source
+  slot, rolling back whole if the extract cannot answer.
+- Recorded deviation: for a path ending at the **same inventory via a
+  different endpoint** (upstream also inserts simulatively there), this
+  port keeps the generic extract-first `move_resources`, which nets
+  zero in one handler. Only the upstream-defined self path (same node
+  equivalent: same conduit+face) gets the insert-first move. No
+  upstream gametest covers that shape either.
+
+### Red → green (TDD, hosted)
+
+Baseline quoted from the 0.2.8 section: **46 passed** at `7ec3f5b`.
+RED first, hosted (`gh-slice` run **49648493540**, `unit.log` EXIT:101):
+**47 passed; 3 failed** — `may_self_feed_gates_only_the_self_path`
+("on may take the self path"), `self_feed_is_per_face_and_carried_by_ports`,
+and support `the_config_round_trips_through_the_saved_compound`
+(`self_feed: 0` read back vs `16` written)
+(`evidence/enderio/selffeed-0.2.9/sdk-test-red.log`). One test bug of
+mine was exposed and fixed in the green step (the out-of-range assert
+read a face already set). CircleCI ladder dispatch answered HTTP 403
+twice (with and without parameters, after a circle-backend prepare), so
+the ladder ran on the GitHub backend instead
+(`ROUTE_DECISION backend=github kind=ladder override=--backend`);
+the full route is GitHub in any case. Green: see ladder below.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full run=49651753758` (route said
+github; GH core 87%, Circle remaining 29631/30000 — the ladder-kind
+route said circle but CircleCI dispatch answered HTTP 403 twice, so
+the RED ladder ran on GitHub, and the full run below is GitHub by
+route). Test branch `test/github-actions-enderio` on
+`AdLf0208/ender_io` @ `b15ce76137f0785d8c456f032157330c877018ce`
+carried the exact slice bytes; run **49651753758** was the
+push-triggered run for that sha (created 21:28Z on prepare's push,
+completed `conclusion=success` 21:40Z), resolved by the dispatch
+after a GitHub secondary-rate-limit backoff (dispatch attempts at
+21:28-21:43Z answered 403 "API rate limit exceeded" while the branch
+existed — `git ls-remote` showed `b15ce76…` throughout; sparse single
+checks only, no polling).
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy (hosted ladder) | `EXIT:0` ×3 — **50 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build (released launcher 0.2.110, direct) | `EXIT:0` — `launcher-build.log` |
+| e2e default (hosted, headline legs A–P + Q/R/S + F same run) | `PASS: …` + `EXIT:0` — `e2e-hosted-49651753758.log` |
+| SELFTEST inverted leg (hosted) | `FAIL: SELFTEST: the self-fed chest's slots are slot0=32 slot1=32, so the check is alive` + `EXIT:1` — `e2e-hosted-selftest-49651753758.log` |
+| package ×2 (local bare `cargo horizon-mod build`, same source bytes the hosted run built) | **byte-identical** (`cmp` clean), **70,696 B**, 20 entries, no `Cargo.lock` packed, version inside `0.2.9` |
+| check | `enderio 0.2.9 (native-mod, format native-1/7ec3f5b…/e59da90…, for 26.3)`, 70,696 B, **exit 0** |
+| fits | `7ec3f5b  made for`, exit 0 (local signed channel) — `sdk-fits-local.log` |
+| package sha256 | `e6dc2af97c121d6a9fe67f61057639ac35fb63b39621ea4d1c18499de61809d7` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49651753758, released launcher 0.2.110)
+
+```
+== Q: self-feed off: the only insert path is the extract side itself, slots frozen ==
+  Conduit: self-feed off on every side
+  slots after 2+ cycles (self-feed off): slot0 64, slot1 0, total 64
+== R: self-feed on: the returned 32 land in slot 1, slot 0 keeps 32 ==
+  Conduit: west selffeed now on
+  Conduit: self-feed on west
+  slots (self-feed on): slot0 32, slot1 32, total 64
+  slots (self-feed off again): slot0 32, slot1 32, total 64
+== S: self-feed is per-face: the east side feeds itself under its own flag ==
+  Conduit: east selffeed now on
+  Conduit: self-feed on east
+  slots (east self-feed on): slot0 32, slot1 32, total 64
+PASS: … EXIT:0
+```
+
+R is the fail-capable core: parsed `ctl container` slot counts show a
+full source slot's returned 32 in slot 1 (upstream's insert-before-
+extract order), where Q's identical-but-off rig stays frozen and the
+same rig switched back off freezes at [32, 32]. `SELFTEST=1` is
+relocated from O to R and fails naming the observed slots. The 0.2.8
+legs (control, A–E, G, H, I, J/K/L, M/N, O/P, F) re-ran in the same
+hosted run. Screenshots: the run is headless by design; no frames were
+captured and no `e2e-shots` artifact was exported — stated, not
+claimed (pixel/text assertions are the parsed counts above).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, toggles, redstone control, tier rates, loot | **tested** | e2e control + A–E, G, H, I, F at this pin |
+| per-side item filters | **tested** | J0, J, K, L at this pin |
+| per-side dye channels | **tested** | M, N at this pin |
+| per-side priority (insert ordering, clamped) | **tested** | O, P at this pin |
+| **per-side self-feed (extract-side flag, insert-first)** | **tested** | Q west off frozen [64,0]; R west on [32,32] then off frozen; S east on [32,32]; unit mask/round-trip/predicate/per-face tests |
+| same-inventory-via-other-endpoint insert order | **not ported** (recorded deviation above) | generic move nets zero there; no upstream gametest |
+| tier/filter items, conduit screen, dye picker, self-feed screen toggle | **not ported** | gaps 2–3; commands stand in |
+| bundle, facades, wrench/probe, waterlogging; energy/fluid/redstone conduits; machines, mobs/armour/items, alloy + recipe | **not ported** | gaps 3–7, unchanged |
+
+### Changelog (0.2.9)
+
+> **0.2.9 — per-side self-feed.** Each side now carries a self-feed flag
+> (default off, as upstream's `isSelfFeed`), saved in the conduit's
+> block entity and set by `/enderio config <x> <y> <z> <side> selffeed
+> <on|off>`; `/enderio info` prints it. An extracting side whose flag is
+> on may hand items to the insert side that is itself, inserted before
+> the real extract exactly as upstream's ticker does — so a full source
+> slot's returned items land in the next slot (slot0 64 becomes
+> [32, 32]) instead of merging straight back. A conduit saved before
+> this version reads as off on every side. Package: 20 entries,
+> **70,696 B**, sha256
+> `e6dc2af97c121d6a9fe67f61057639ac35fb63b39621ea4d1c18499de61809d7`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+## Conduit screen, boolean subset (0.2.10, 2026-12-16)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; manifest was
+already at this pin at 0.2.9, so no recut — gate log in
+`evidence/enderio/screen-0.2.10/gate.log`). Gap 2's screen half:
+right-clicking a conduit opens its screen — a 3-row chest menu titled
+`Ender IO Conduit` whose slots flip the boolean toggles in the same BE
+compound the operator commands write. Package **0.2.10** (was 0.2.9;
+unused on main, whose head is 0.2.9 under PR #2401 merged, and on no
+open PR — Update route for the orchestrator, no PR action here).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Menu surface at `7ec3f5b` | expressible | `host.menus open_menu` (`menus.rs:20`), `menu_set_items:43`, `menu_clicked` hook (`hooks/menu_clicked.rs:19`), `BlockPart::use_item_on`/`use_without_item`; proven pattern in `ports/elevatorid` (click part + binding map + `menu_set_items` redraw) |
+| BE write route | expressible | this port's `conduit_at`/`read_config`/`write_config`/`replace_data` (the command write path) |
+| Boolean toggles | **landed** | insert/extract/self-feed per face + round robin (slots 0–18 below) |
+| Multi-state screen values | **not in subset** | redstone (4-state), tier (3-state), channels (16-state), priority (int), filter lists stay operator commands — deferred screen widgets, recorded below, not pin-blocked |
+
+### The change
+
+- `src/runtime.rs`: `SCREEN_ROWS`/`SCREEN_SLOTS` (3/27), `ScreenToggle`
+  (`Insert(face)` slots 0–5, `Extract` 6–11, `SelfFeed` 12–17,
+  `RoundRobin` 18; 19+ empty), `screen_toggle_at`, `screen_toggle_is_on`,
+  `screen_toggle_flip`, `screen_item` (lime dye on, gray dye off).
+- `src/support.rs`: `ConduitClick` block part (`use_item_on` +
+  `use_without_item`; sneaking passes through so placing against a
+  conduit works) opens the screen over the conduit's saved config and
+  binds `(window, pos, dimension)` per player; `on_menu_clicked` flips
+  the clicked toggle via the command write path and redraws with
+  `menu_set_items`; `on_menu_closed` forgets the binding. Deviation:
+  chest-menu slots carry dye items, not upstream's labelled widgets —
+  slot position encodes face+kind (layout above), and the parsed
+  `ctl screen` slots are the assertion surface.
+- `src/lib.rs`: registers the click part on `enderio:conduit` and the
+  `menu_clicked`/`menu_closed` hooks.
+- `tools/e2e.sh`: launch is now `--offscreen` (`ctl click-slot` needs a
+  renderer), `SHOT_DIR` honoured, legs T/U added, SELFTEST relocated
+  from R to T.
+
+### Red → green (TDD, hosted)
+
+Baseline quoted from the 0.2.9 section: **50 passed** at `7ec3f5b`.
+RED first, hosted (`gh-slice` run **49690994345**, `unit.log` EXIT:101):
+**50 passed; 3 failed** — the three new screen tests (stubs returned
+`None`/off/unchanged) (`evidence/enderio/screen-0.2.10/sdk-test-red.log`).
+Two kept attempts precede it: run **49688832170** died at `fmt` EXIT:1
+(`sdk-fmt-firstattempt.log`, formatting fixed), and run **49695886448**
+died at fmt + `E0382` borrow-after-move in `screen_toggle_flip`
+(`native-build-green1-e0382.log`; fixed by reading the bit before the
+consuming `with_*`). Run **49697016432** then passed unit (53) and the
+full e2e but failed clippy EXIT:101 (`sdk-clippy-green1.log`: a range
+loop in `screen_items` and a `bool_assert_comparison` in the new test;
+both fixed at the named lines). CircleCI dispatch answered HTTP 403
+twice on the first attempt (route said circle, budget 29574/30000), so
+every dispatch used `--backend github` on the same prepared branch
+(`ROUTE_DECISION backend=github kind=full override=--backend`).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full override=--backend (route said circle)`.
+Test branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`da5b8fc4f0b209da8768ba1b45fed203298e9e9e` carried the exact slice
+bytes; final run **49698905282** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy (hosted ladder) | `EXIT:0` ×3 — **53 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build (released launcher 0.2.110, direct) | `EXIT:0` — `launcher-build.log` |
+| e2e default (hosted, headline legs A–U + F same run) | `PASS: …` + `EXIT:0` — `e2e-hosted-49698905282.log` |
+| SELFTEST inverted leg (hosted) | `FAIL: SELFTEST: the east insert slot after the click is minecraft:lime_dye, so the check is alive` + `EXIT:1` — `e2e-hosted-selftest-49698905282.log` |
+| package ×2 (local bare `cargo horizon-mod build`, slots removed; same source bytes the hosted run built) | **byte-identical** (`cmp` clean), **75,745 B**, 20 entries, no `Cargo.lock` packed, version inside `0.2.10` (`sdk-build.log`, `sdk-build-second.log`) |
+| check | `enderio 0.2.10 (native-mod, format native-1/7ec3f5b…/e59da90…, for 26.3)`, 75,745 B, **exit 0** — `sdk-check.log` |
+| fits | `7ec3f5b  made for`, exit 0 (local signed channel) — `sdk-fits-local.log` |
+| package sha256 | `74d8367d272c52e168261071fc406d87266b3f44b21b3ce12fb0bc95e5b5e2b6` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49698905282, released launcher 0.2.110)
+
+```
+== T: the conduit screen flips east insert and the stone moves ==
+  screen: ... "Ender IO Conduit" ...
+  slots before click: slot5(east insert)=minecraft:gray_dye slot10(west extract)=minecraft:lime_dye
+  screen-t screenshot: .../screen-t.png
+  east insert slot after click: minecraft:lime_dye
+  Conduit: config extract down,up,north,south,west,east; insert east; round robin off
+  target after screen insert: 5, source: 0
+== U: the screen's east self-feed slot flips self-feed on ==
+  east self-feed slot (17) before click: minecraft:gray_dye
+  east self-feed slot after click: minecraft:lime_dye
+  Conduit: self-feed on east
+  slots (east self-feed via screen): slot0 32, slot1 32, total 64
+PASS: … EXIT:0        (evidence/enderio/screen-0.2.10/e2e-hosted-49698905282.log)
+```
+
+T is the fail-capable core: a fresh conduit (insert nowhere) whose
+east insert is flipped by a real `ctl click-slot` — parsed screen slot
+gray→lime, `/enderio info` then reads `insert east`, and exactly the 5
+stone moves. U proves the per-face self-feed slot the same way (the
+[32, 32] shuffle). `SELFTEST=1` (relocated from R to T) inverts T's
+slot assertion after every earlier leg passes. The 0.2.9 legs
+(control, A–E, G, H, I, J/K/L, M/N, O/P, Q/R/S, F) re-ran in the same
+hosted run. **Screenshots:** the run exported `e2e-shots` (final
+`2e6ae6f27acc4b25bc09cdbc1ddbf99419a91456285f1d556ace75d7bc538b16`,
+intermediate `091d8157f0e7d5bf6605f5c8fea42536f0f857a99e807e966650147b959f7cd9`);
+read-opened both — `Ender IO Conduit` title, gray insert row, lime
+extract row, gray self-feed/round-robin slots, agreeing with the
+parsed assertions — verdicts recorded in `gate.log`, PNGs deleted
+locally per protocol (never committed upstream).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, toggles, redstone control, tier rates, loot | **tested** | e2e control + A–E, G, H, I, F at this pin |
+| per-side item filters, dye channels, priority, self-feed (commands) | **tested** | J/K/L, M/N, O/P, Q/R/S at this pin |
+| **conduit screen boolean toggles** (this slice) | **tested** | T east insert gray→lime + info `insert east` + 5 stone moved; U east self-feed slot 17 gray→lime + info + [32, 32]; screenshot read-opened |
+| screen widgets for redstone/tier/channels/priority/filters | **not ported** (deferred subset) | commands stand in; gap 2 remainder |
+| tier items/recipes, filter items, dye picker | **not ported** | gap 3; commands stand in |
+| bundle, facades, wrench/probe, waterlogging; energy/fluid/redstone conduits; machines, mobs/armour/items, alloy + recipe | **not ported** | gaps 3–7, unchanged |
+
+### Changelog (0.2.10)
+
+> **0.2.10 — the conduit screen (boolean subset).** Right-clicking a
+> conduit now opens its screen: a chest menu (`Ender IO Conduit`) whose
+> lime/gray dye slots flip insert, extract and self-feed per face
+> (slots 0–17 in face order) and the round-robin toggle (slot 18),
+> writing the same saved configuration the `/enderio` commands set —
+> a screen click on east insert is read back by `/enderio info` and
+> gates the next cycle's move. Redstone control, tier, channels,
+> priority and filters stay operator commands in this subset. The e2e
+> runs `--offscreen` now (menu clicks need a renderer) and proves the
+> screen in legs T/U. Package: 20 entries, **75,745 B**, sha256
+> `74d8367d272c52e168261071fc406d87266b3f44b21b3ce12fb0bc95e5b5e2b6`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+## Tier items and recipes (0.2.11, 2026-12-16)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 3's
+tier half: upstream has **one** conduit item for all tiers — the tier
+rides its `enderio:conduit` component (`enderio:item` /
+`enderio:enhanced_item` / `enderio:ender_item`), stamped by the
+recipes. This slice registers that component, carries the binder
+chain and the three tier recipes, and saves the placed stack's tier
+into the conduit's BE. Package **0.2.11** (was 0.2.10; unused on main,
+whose head is 0.2.9, and not on open PR #2466 which carries 0.2.10 —
+Update route for the orchestrator, no PR action here). Gate log:
+`evidence/enderio/tieritems-0.2.11/gate.log` (brief line 334's
+`ports/laserbridges` is template residue; ownership is enderio).
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Register `enderio:conduit` component | present | `Hooks::component_types` (sdk `hooks/component_types.rs`); `enderstorage` FrequencyTag pattern |
+| Read it at placement | present | `ItemPart::on_block_placed_by` (stack pre-shrink, BE data applied); `stack.get(&TierTag)` |
+| Save tier to BE | present | existing `conduit_at`/`read_config`/`with_tier`/`write_config`/`replace_data` path |
+| Recipe result components | present | `compactmachines` recipes carry result `components` |
+| Alloy ingredients | **stand-in deviation** | alloy system (gap 7) unported: the four `c:ingots/*_alloy` tags carry vanilla stand-ins (iron/emerald/gold/diamond); repoint when alloys land |
+| Upgrade recipes | **not ported** | component-typed ingredient (`type: enderio:conduit`) unverified at pin |
+
+### The change
+
+- `src/runtime.rs`: `tier_from_component(Option<&str>)` — absent = basic,
+  present id = its tier, unknown = codec fallback (the saved-tier split).
+- `src/support.rs`: `TIER_COMPONENT`/`TierTag` (string-only decode),
+  `declare_tier_component`, `stack_tier`, `PlacedTier` ItemPart writing
+  the stack's tier into the placed conduit's BE; absent component writes
+  nothing (fresh default is basic).
+- `src/lib.rs`: `component_types` hook + `item_part` for the conduit item.
+- Content: `conduit_binder`/`conduit_binder_composite` items (stick
+  template declarations, jar models/textures carried under the
+  Unlicense, lang, creative tab); six recipes in 26.3 shape (composite
+  shaped, binder smelting+blasting, basic/energetic/vibrant shaped with
+  result components); `c:gravels`/`c:sands` vanilla tags and the four
+  alloy stand-in tags.
+- `tools/e2e.sh` + new `tools/craft_tier.py`: leg V crafts all four
+  shaped recipes in a real crafting table, smelts/blasts binder in
+  furnaces, places the crafted enhanced stack; SELFTEST relocated T→V.
+
+### Red → green (TDD, hosted)
+
+Baseline quoted from the 0.2.10 section: **53 passed** at `7ec3f5b`.
+RED first, hosted (push-triggered run **49702473768** @`4c424ee`,
+`unit.log` EXIT:101): **53 passed; 1 failed** —
+`the_placed_tier_comes_from_the_stack_component`
+(`evidence/enderio/tieritems-0.2.11/sdk-test-red.log`). Dispatch during
+that window answered GitHub secondary-limit 403 (observation delay;
+resolved by sparse checks, run completed server-side). Green attempt 1
+(run **49703927099**) passed the whole e2e including leg V but died at
+`fmt` EXIT:1 (three diffs, applied verbatim, kept as
+`sdk-fmt-green1.log`). Green: **55 passed** (53 + component test + tier
+test), final run below.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full override=--backend (route said github)`.
+Test branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`4393a132b5d8a309bd23687636d5a7fc6551c01d`; final run
+**49705408853** `conclusion=success`, released launcher 0.2.110 direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` ×3 — **55 passed** (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build | `EXIT:0` — `launcher-build.log` |
+| e2e default (A–V + F same run) | `PASS: …` + `EXIT:0` — `e2e-hosted-49705408853.log` |
+| SELFTEST inverted | `FAIL: SELFTEST: the placed conduit's tier line is 'Conduit: tier enderio:enhanced_item 64 per 20 ticks', so the check is alive` + `EXIT:1` |
+| package ×2 (local bare build, same bytes hosted built) | **byte-identical**, **85,595 B**, version inside `0.2.11` (`sdk-build.log`, `sdk-build-second.log`) |
+| check / fits | exit 0 / `7ec3f5b made for` — `sdk-check.log`, `sdk-fits-local.log` |
+| package sha256 | `43658bc8d98e71ae48ccf3223dce14968ad6293d381472f40d16a5889292197a` (deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49705408853)
+
+```
+composite: inventory -> {"enderio:conduit_binder_composite": 8, gravel/clay/sand: 0}
+  smelting: composite -> [{"item":"enderio:conduit_binder","count":2}]
+  blasting: composite -> [{"item":"enderio:conduit_binder","count":2}]
+PASS: basic crafted enderio:conduit x8, ingredients consumed
+PASS: vibrant crafted enderio:conduit x8, ingredients consumed
+PASS: enhanced crafted enderio:conduit x8, ingredients consumed
+  Conduit: tier enderio:enhanced_item 64 per 20 ticks
+  enhanced first cycle jump: 64 (target was 0, source now 64 of 128)
+PASS: … EXIT:0
+```
+
+Every carried shaped recipe was crafted in a crafting table asserting
+output id/count and consumed ingredients; both binder cooking recipes
+ran in furnace/blast-furnace asserting output and consumption. The
+crafted enhanced stack (hotbar-parked by the helper) placed via
+`ctl place` saved `enderio:enhanced_item` on the BE — read back by
+`/enderio info` verbatim — and jumped exactly 64, against leg E's
+basic 32. The 0.2.10 legs (control, A–U, F) re-ran green in the same
+run. **Screenshots:** the run exported `e2e-shots` (final
+`625eae7e078259c22533b3d2e193df38c79808551660780bcab2e2f15be5f63d`, plus
+two intermediate attempts recorded in `shots-sha256.txt`); read-opened
+all — `Ender IO Conduit` title, gray insert / lime extract rows agreeing
+with parsed slots — PNGs deleted locally per protocol.
+
+### Upstream defects fixed
+
+None in upstream content. One port deviation recorded (not a defect):
+the alloy stand-in tags above — a player crafting an energetic conduit
+today spends gold+emerald where upstream spends energetic+pulsating
+alloy ingots, until the alloy system (gap 7) lands and the tags are
+repointed at the real ingots; the recipe shapes, results and component
+values are upstream-exact.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| conduit block/item, connections, toggles, redstone, tier rates (command-set), loot, filters, channels, priority, self-feed, screen booleans | **tested** | e2e control + A–U + F at this pin |
+| **tier component → placed BE** (this slice) | **tested** | V: crafted enhanced stack placed, info tier line exact, first jump exactly 64 vs basic 32; unit `tier_from_component` absent/present/unknown |
+| **binder chain + 3 tier recipes** | **tested** | V: composite shaped x8, smelt+blast binder x2, basic/enhanced/vibrant shaped x8 — output id/count + ingredients consumed each |
+| alloy tag members | **stand-in deviation** | vanilla iron/emerald/gold/diamond in `c:ingots/*_alloy`; gap 7 repoints |
+| upgrade recipes (component ingredient) | **not ported** | custom ingredient type unverified at pin |
+| bundle, facades, wrench/probe, waterlogging; energy/fluid/redstone conduits; machines, mobs/armour/items, alloy system | **not ported** | gaps 3–7 remainder, unchanged |
+
+### Changelog (0.2.11)
+
+> **0.2.11 — tier items: the conduit component and the tier recipes.**
+> A conduit item's tier now rides its stack as upstream's
+> `enderio:conduit` component (`enderio:item` / `enhanced_item` /
+> `ender_item`), registered before content loads; placing a conduit
+> saves its stack's tier into its block entity (absent component =
+> basic). Carried in 26.3 shape: the binder composite shaped recipe,
+> binder smelting and blasting, and the basic/energetic/vibrant shaped
+> recipes with result components — each proven crafted in game with
+> ingredients consumed (leg V), the crafted enhanced stack placing to
+> a BE that reads `tier enderio:enhanced_item 64 per 20 ticks` and
+> jumps exactly 64. Deviation recorded: the `c:ingots/*_alloy` tags
+> carry vanilla stand-in members until the alloy system lands.
+> Package: **85,595 B**, sha256
+> `43658bc8d98e71ae48ccf3223dce14968ad6293d381472f40d16a5889292197a`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+## Conduit probe (0.2.12, 2026-12-16)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 3's
+probe: the hand item that reads a conduit back, until now only the
+operator `/enderio info` at coordinates could. Package **0.2.12** (was
+0.2.11). Merge state measured at gate: no open PR, `main` head 0.2.11
+(#2466 merged), so **0.2.12 is unused**. Gate log with every verdict:
+`evidence/enderio/probe-0.2.12/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at the installed version's tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`),
+`content/conduits/probe/ConduitProbeItem.java`: `onItemUseFirst` on a
+conduit switches on the probe's saved state. `PROBE` (the default)
+prints *"This feature isn't implemented yet."* in red; `COPY_PASTE`
+copies (secondary use) or pastes the clicked face's `ConnectionConfig`
+and dumps each field to chat on copy. A client scroll listener and a
+`ServerboundSyncProbeStatePacket` switch the state. The jar's lang file
+maps `tooltip.enderio.conduit.probe.copy_paste` to "Probe" and
+`tooltip.enderio.conduit.probe.probe` to "Copy/Paste" (the keys are
+swapped). The probe's recipe uses upstream's custom `enderio:conduit`
+ingredient type.
+
+### The change
+
+- `src/support.rs`: `probe_lines(config, connected)` is the one readout -
+  the eight lines `/enderio info` prints, in order - and `show_info`
+  prints it for a conduit at a position, saying whether one was there.
+  `/enderio info` now uses it (same text as before), and the new
+  `ConduitProbe` `ItemPart`'s `on_item_use_first` (upstream
+  `IItemExtension.onItemUseFirst`, dispatched before the block) resolves
+  the clicked position's level, prints the same eight lines and consumes
+  the click with `SuccessServer`; on any other block it returns `None`
+  so the click passes through.
+- `main_hand_holds_probe` guard in `open_conduit_screen`: the probe's
+  answer is server-only and the client still predicts the empty
+  off-hand click, which opened the conduit screen under the readback
+  (measured, run 3541a75f). With the probe held the screen stays closed;
+  leg T keeps proving it opens with an empty hand.
+- `src/lib.rs`: the probe item part registered on `enderio:conduit_probe`.
+- Content: the `enderio:conduit_probe` item (stick template, stack 1),
+  its item definition/model, the jar's probe texture (Unlicense), lang,
+  creative tab.
+
+### Red → green (TDD, hosted)
+
+Baseline quoted from the 0.2.11 section: **55 passed** at `7ec3f5b`.
+RED first, hosted (CircleCI run **f3496759**,
+`ROUTE_DECISION backend=circle kind=full`, `unit.log` EXIT:101):
+**55 passed; 1 failed** - `the_probe_reads_back_the_same_eight_lines_as_info`
+(stub readout: `left: ["", "", ...]` against the eight lines)
+(`evidence/enderio/probe-0.2.12/sdk-test-red.log`). Every failed green
+attempt is kept: **4a1c2af6** failed the same unit test on my wrong
+expected literal (the default extract mask includes west) and the e2e
+capture; **6a9ef4fa** failed the e2e readout capture (`ctl messages` is
+newest-first, so the marker bound nothing); **3541a75f** failed the e2e
+screen assertion (the off-hand prediction opened the screen under the
+probe) and showed `tier` refuses `enderio:enhanced_item` (the short name
+is the argument); **cfcf5ca1** failed to compile (`inventory_slot` is
+not a `PlayerRef` method; `inventory_slots` is). Final green below.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=circle kind=full` (spend-Circle-first, remaining
+16475 > 25 % of 30000; the full line is in the run's
+`route-decision.txt`). Test branch `test/github-actions-enderio` on
+`AdLf0208/ender_io` @ `2a25ae6aaa7da912d885288397b98b40c6e9eebd`
+carried the exact slice bytes; final CircleCI run **ebde0a51**
+`conclusion=success`, released launcher 0.2.110 direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` ×3 - **56 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build | `EXIT:0` - `native-build.log` |
+| e2e default (A-W + F same run) | `PASS: …` + `EXIT:0` - `e2e-hosted-ebde0a51.log` |
+| SELFTEST inverted | `FAIL: SELFTEST: the probe's tier line is 'Conduit: tier enderio:enhanced_item 64 per 20 ticks', so the check is alive` + `EXIT:1` - `e2e-hosted-selftest-ebde0a51.log` |
+| package ×2 (bare `cargo horizon-mod build`) | **byte-identical**, **87,963 B**, 44 files, version inside `0.2.12` (`sdk-build.log`, `sdk-build-second.log`) |
+| check / fits | exit 0 / `7ec3f5b  made for` (local signed channel, `--build 7ec3f5b46c…`) - `sdk-check.log`, `sdk-fits-local.log` |
+| package sha256 | `6f78d52eb1ae40dfa501b04cc0a8a908c4f95c7ca7dde215780d1361f52e5d70` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run ebde0a51)
+
+```
+  info command:
+    Conduit: links west,east
+Conduit: config extract down,up,north,south,west,east; insert east; round robin off
+Conduit: redstone west=always_active
+Conduit: tier enderio:enhanced_item 64 per 20 ticks
+Conduit: filters west=extract=allow:minecraft:stone
+Conduit: channels west=extract:red
+Conduit: priorities west=7
+Conduit: self-feed on west
+  probe click:
+    Conduit: links west,east
+Conduit: config extract down,up,north,south,west,east; insert east; round robin off
+Conduit: redstone west=always_active
+Conduit: tier enderio:enhanced_item 64 per 20 ticks
+Conduit: filters west=extract=allow:minecraft:stone
+Conduit: channels west=extract:red
+Conduit: priorities west=7
+Conduit: self-feed on west
+  fresh conduit info:  Conduit: links none ... Conduit: tier enderio:item 32 per 20 ticks
+  fresh conduit probe: Conduit: links none ... Conduit: tier enderio:item 32 per 20 ticks
+  stone block: no conduit readback
+```
+
+The probe's chat is asserted equal to `/enderio info`'s eight lines on a
+configured conduit (tier line included), equal again on a fresh
+conduit's defaults, absent on a stone block, and the conduit screen does
+not open under it. The 0.2.11 legs (control, A-V, F) re-ran green in the
+same run. **Screenshots:** this run exported one `e2e-shots` frame
+(`screen-t.png`, sha256 `80b82384…93c0a9`); read-opened: a 1280x720
+Minecraft container-GUI frame of the conduit screen, not a blank or
+missing screen, no contradiction with leg T's parsed slot assertions
+(the title text was read at full detail in 0.2.10's evidence; it is not
+legible at this frame's scale, so only the screen shape is claimed).
+Verdict in `probe-0.2.12/shots-sha256.txt`; PNG deleted locally per
+protocol. Leg W itself asserts parsed chat text only, no visual claim.
+
+### Upstream defects fixed
+
+None carried. One deviation recorded (not a defect fix): upstream's
+`PROBE` mode is a stub and its state switch is client input; the port
+implements the readback (the mode's named purpose) and does not port
+`COPY_PASTE`.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **conduit probe readback** (this slice) | **tested** | W: configured conduit == `/enderio info` (8 lines), fresh conduit == info, stone block no lines, no screen under the probe; unit `probe_lines` exact eight lines |
+| probe copy/paste state | **not ported** | needs the probe-state component and the scroll/packet input; upstream's probe mode is a stub at v8.2.12-beta |
+| probe recipe | **not ported** | the jar's recipe names a custom `enderio:conduit` ingredient type (the same gap as the upgrade recipes) |
+| bundle, facades, Yeta Wrench, waterlogging; energy/fluid/redstone conduits; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Changelog (0.2.12)
+
+> **0.2.12 - the conduit probe.** A carried `Conduit Probe` item (jar
+> texture, stack 1) reads a conduit back in chat on right-click: the
+> same eight lines `/enderio info` prints (links, config, redstone,
+> tier, filters, channels, priorities, self-feed), through the
+> item's own `onItemUseFirst` so the click never reaches the conduit's
+> screen - and the empty off-hand prediction no longer opens that
+> screen while the probe is held. Proven in game: the probe's lines
+> equal `/enderio info`'s on a configured conduit, equal again on a
+> fresh conduit's defaults, and absent on a stone block. Recorded
+> deviation: upstream v8.2.12-beta's probe mode is a stub and its
+> copy/paste state is not ported. Package: **87,963 B**, sha256
+> `6f78d52eb1ae40dfa501b04cc0a8a908c4f95c7ca7dde215780d1361f52e5d70`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Redstone conduit (0.2.13, 2026-12-16)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 4's first family: the **redstone
+conduit**, the conduit type that carries redstone power between its
+connected sides, per dye channel. Package **0.2.13** (was 0.2.12).
+Merge state measured at gate: `main` head 0.2.11, PR **#2626**
+(`Update enderio 0.2.12`) **open**, so **0.2.13 is unused** on main and in
+the open PR. No PR action in this slice. Gate log:
+`evidence/enderio/redstone-0.2.13/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Signal reads at `7ec3f5b` | expressible | `LevelRef::{signal,direct_signal,direct_signal_to,best_neighbor_signal,has_neighbor_signal}` (`world/types.rs:1772-1793`); `update_neighbors` (`generated/mod_api_generated_host.rs`) |
+| Signal providing | expressible | `block_signal` (`BlockSignalEvent {dimension,pos,state,face,direct,signal}`), `is_signal_source` (`IsSignalSourceEvent`), `should_redstone_wire_connect_to` (`ShouldRedstoneWireConnectToEvent`) - BlockPart hooks in `generated/mod_api_generated.rs:9565,9570,10479` |
+| Second block on the same block entity type | expressible | `BlockEntityTypeBuilder::blocks(&[&str])` takes a list (`block_entity_type.rs:133-140`) |
+| Connection query (`canRedstoneConnectTo` / the REDSTONE_CONNECTABLE tag) | **absent** | no SDK symbol; the connection rule is every non-air neighbour (recorded deviation) |
+| Strong output (`isStrongOutputSignal`) | **not ported** | needs a new per-side saved field and a command option; weak output lights lamps and wire (coverage row) |
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cace…`, clone in
+`ports/_shared/upstream/enderio`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| Per-side config: `isInsert`, `insertChannel` (GREEN), `isExtract`, `extractChannel` (**RED**), `isStrongOutputSignal`; `DEFAULT = (false, GREEN, true, RED, false)` | `RedstoneConduitConnectionConfig.java:14-18` |
+| A network carries one signal per channel: each extract side's `level.getSignal(connectedPos, connectionSide)` raises its channel to the maximum | `RedstoneConduitTicker.java:29-55`; `RedstoneConduitNetworkContext.java:46-77` |
+| An insert side answers its `insertChannel`'s signal as weak power; the direct query only when `isStrongOutputSignal` | `ConduitBundleBlock.java:525-586` (`getNetworkSignal`) |
+| Neighbours are woken when any channel changed, and the strong ones at the target too | `RedstoneConduitTicker.java:57-67` |
+| Connections reach blocks in `EIOTags.Blocks.REDSTONE_CONNECTABLE` or that `canRedstoneConnectTo` | `RedstoneConduit.java:63-69` |
+
+### The change
+
+- `src/runtime.rs`: `Neighbour::Block` (a plain non-air neighbour);
+  `ConduitKind { Item, Redstone }` with `connects` (items reach conduits and
+  containers; redstone every non-air neighbour) and `default_extract_channel`
+  (green for items, upstream's red for redstone); `connection_bits_for`;
+  `CHANNEL_COUNT`, `RedstonePort`, `redstone_channels` (per-channel maximum)
+  and `redstone_outputs` (insert sides only, on their insert channel, the
+  strong array only where the flag is - never, not ported).
+- `src/support.rs`: the second block `enderio:redstone_conduit` on the same
+  `enderio:conduit` block entity type; `neighbour` reports a plain non-air
+  block as `Neighbour::Block` (items ignore it, redstone connects);
+  `redstone_network_tick` reads every extract side's neighbour signal into its
+  channel, publishes each conduit's per-face weak/strong output and wakes
+  neighbours when it changed (`update_neighbors`); a tick-published mirror
+  (`SIGNALS`, keyed by dimension id + position) backs the `block_signal`
+  Part because the pin hook must not read the world - the `actuallyadditions`
+  redstoneface pattern; `RedstoneSignalPart` also answers `is_signal_source`
+  and `should_redstone_wire_connect_to` for this block. Commands, probe and
+  screen resolve either conduit block at a position.
+- `src/support.rs` defaults: a redstone conduit whose saved compound has no
+  `extractChannel` reads upstream's red extract default
+  (`read_config_for`).
+- Content: `enderio:redstone_conduit` (the same conduit declaration shape,
+  multipart on the carried upstream redstone texture, item model and
+  definition, lang, self-drop loot, creative tab).
+
+### The direction rule (measured, after two red runs)
+
+The first full run **49866924069** was red at the first lit assertion
+(`FAIL: the lamp stayed unlit although the conduit's insert channel matched:
+minecraft:redstone_lamp[lit=false]`) with the ladder green (62 passed).
+Root cause read from the pin source, not guessed:
+`native_level_signals.rs:19-29` - *"The output side passed to Parts is
+opposite SignalGetter's input direction"*, `adjust_signal` fires the Part
+with `direction.opposite()` - so `block_signal`'s `event.face` is the
+conduit's own side; the `actuallyadditions` `face ^ 1` flip applies only to
+its query-direction-indexed array, not to a side-indexed one. And
+`has_neighbor_signal` calls `signal(rel(pos, direction), direction)`, so in
+`signal(pos, direction)` the direction points from the receiver to `pos`:
+the extract read passes the face direction itself, not the opposite.
+Cross-checked against the pin's `diode_input_signal`
+(`self.signal(rel(pos, facing), facing)`). A second red run **49869608649**
+then failed only at the wire leg, whose side was north of the conduit while
+the harness configured south (harness bug, fixed; the lamp leg had passed).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.12 section: **56 passed** at `7ec3f5b`.
+RED first, hosted (run **49855955769**, `unit.log` EXIT:101): **56 passed;
+6 failed** - `a_redstone_conduit_connects_to_any_block_but_an_item_conduit_does_not`,
+`a_redstone_network_carries_the_strongest_input_per_channel`,
+`only_insert_sides_output_and_on_their_insert_channel`,
+`the_block_signal_face_flips_the_vanilla_pair`,
+`the_strong_flag_answers_the_direct_signal_only`,
+`the_redstone_conduit_defaults_to_red_extract_and_green_insert`, all
+`not yet implemented` on their stubs (`sdk-test-red.log`). One own-test
+correction in the green step: the expected connection literal was `0b01_1011`
+(27) while the array gives `0b01_0111` (23) - fixed the test, not the code.
+(The `the_block_signal_face_flips_the_vanilla_pair` test was then removed with
+`signal_index`: the measured rule above says no flip.)
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full` (GH core 90%, Circle ledger then
+below its 25 % threshold; a stale ledger was later updated to the owner's
+400,000-credit plan by another session). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`1cc447a77b5cd641f4a1f743abc24cf276a0432b` carried the exact slice bytes;
+final run **49874588899** `conclusion=success`, released launcher 0.2.110
+direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **61 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build | `EXIT:0` - `launcher-build.log` |
+| e2e default (A-X + F same run) | `PASS: ...` + `EXIT:0` - `e2e-hosted-49874588899.log` |
+| SELFTEST inverted | `FAIL: SELFTEST: the redstone lamp is lit (minecraft:redstone_lamp[lit=true]), so the check is alive` + `EXIT:1` - `e2e-hosted-selftest-49874588899.log` |
+| package x2 (local bare build, same bytes hosted built) | **byte-identical**, **98,187 B**, version inside `0.2.13`, no `Cargo.lock` packed |
+| check / fits | exit 0 / `7ec3f5b  made for` |
+| package sha256 | `efefb50695296542464db7d2dd44f45482dc477c469a8492d934189763369906` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49874588899)
+
+```
+== X: the redstone conduit carries power from an extract side to an insert side ==
+  no conduit (air) between source and lamp: lamp minecraft:redstone_lamp[lit=false]
+  fresh conduit (insert off): lamp minecraft:redstone_lamp[lit=false]
+  insert on, red extract / green insert: lamp minecraft:redstone_lamp[lit=false]
+  after the insert channel is red: lamp minecraft:redstone_lamp[lit=true]
+  <info channel line names west=extract:red>
+  wire beside the output side: minecraft:redstone_wire[east=none,north=side,power=15,south=side,west=none]
+  source removed: lamp minecraft:redstone_lamp[lit=false], wire minecraft:redstone_wire[east=none,north=side,power=0,south=side,west=none]
+PASS: ... EXIT:0
+```
+
+The four lamp readings are parsed `ctl block` states: the same rig with air
+instead of the conduit stays dark, the fresh conduit inserts nowhere, insert
+on still carries nothing while the insert channel (green) differs from the
+extract default (red, upstream's), the matching red channel lights the lamp,
+the wire beside an output-only side reads exactly `power=15`, and removing
+the source drains both. Each would fail if the signal pass, the channel
+default or the face indexing were dropped. `SELFTEST=1` inverts the lit
+assertion after every earlier leg. The 0.2.12 legs (control, A-W, F) re-ran
+green in the same run.
+
+Visual: screenshots read-open 1 frame(s), sha256 eed28afdb70b1acb1dd09024aba7f1afc5c3b8b36564acd68f44d79269816f86, verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **redstone conduit block/item, per-channel signal pass, insert-side output** (this slice) | **tested** | X: air control unlit; insert off unlit; channel mismatch unlit; matching channel lit; wire power 15; source removed drains both; unit channel-max/output/strong/face tests |
+| redstone conduit default extract channel (red, upstream) | **tested** | X: mismatch phase is the default red extract vs green insert; info line `west=extract:red` |
+| strong output (`isStrongOutputSignal`) | **not ported** | needs a per-side saved field + command option; weak output proved |
+| connection query (`canRedstoneConnectTo` / REDSTONE_CONNECTABLE tag) | **deviation** | every non-air neighbour connects (no pin query) |
+| extract/insert filter items for the redstone conduit, redstone-conduit screen widgets | **not ported** | gaps 2-3 remainder; commands stand in |
+| energy / fluid conduits, bundle, facades, wrench, waterlogging; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Changelog (0.2.13)
+
+> **0.2.13 - the redstone conduit.** A second conduit block,
+> `enderio:redstone_conduit`, on the same conduit block entity: it carries
+> redstone power between its connected sides per dye channel. Each extract
+> side reads its neighbour's signal into its channel (upstream's per-channel
+> maximum); each insert side outputs its insert channel's signal as weak
+> power and answers redstone queries as a signal source, so lamps light and
+> wire connects and powers beside it. A fresh conduit extracts on upstream's
+> red channel and inserts on green; the same `/enderio` commands, probe and
+> screen address it. Proven in game: a redstone block - conduit - lamp rig
+> lights only once the insert channel matches, a wire beside an output side
+> reads power 15, and removing the source drains both. Recorded deviations:
+> every non-air neighbour connects (no `canRedstoneConnectTo` query at the
+> pin) and strong output is not ported. Package: **98,187 B**, 20 entries,
+> sha256 `efefb50695296542464db7d2dd44f45482dc477c469a8492d934189763369906`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Energy conduit (0.2.14, 2026-12-16)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 4's second family: the **energy
+conduit** - a capability-carrying conduit moving FE between the energy
+handlers its connected sides reach - plus the **basic capacitor bank** as its
+energy endpoint. Package **0.2.14** (was 0.2.13).
+
+Merge state measured at gate (2026-12-16 21:00Z) and re-checked before
+recording (23:40 local): `main` head 0.2.12, PR **#2655**
+(`Update enderio 0.2.13`) **open** (`mergedAt` null), so **0.2.14 is unused**
+on main and in the open PR. No PR action in this slice. Gate log:
+`evidence/enderio/energy-0.2.14/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Licence | rank 0, dispatchable | `licence-gate.py enderio` exit 0 (`Unlicense status=ported`) |
+| Registry route | ours on main, Update never Add | `dispatch-gate.py enderio` exit 0 (`OURS on main (status=ported)`) |
+| Energy capability hooks at `7ec3f5b` | expressible | `block_entity_energy` (`Capabilities.Energy.BLOCK`), `item_energy_buffer`, `move_energy`, `EnergyHandler`, `ModEnergyBuffer` in the pin's `mod_api` |
+| FE source / consumer rigs | expressible | the basic capacitor bank is a `ModEnergyBuffer` block entity (`/enderio energy` reads and writes it); the brief's example `enderio:creative_power` is a machine not ported here (deviation below) |
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cace…`, clone deleted after
+the findings):
+
+| Fact | Citation |
+|---|---|
+| Per-side config: `isInsert` (**true**), `isExtract` (**true**), ALWAYS_ACTIVE, `extractRedstoneChannel` **RED**, priority 0 | `EnergyConduitConnectionConfig.java:14-18` |
+| Transfer rate 8000 FE/tick | `data/enderio/enderio/conduit/energy.json` (`transfer_rate: 8000`) |
+| A neighbour's push into an extract side is distributed, up to the transfer rate, to the network's insert connections; self-feed skipped (GH-1384) | `EnergyConduitStorage.java` |
+| Connections reach blocks with an energy capability | `EnergyConduit.java` (`canConnectToBlock`) |
+| Basic capacitor bank capacity 500,000 FE | `EnergyConfig.java` (`basic`), `CapacitorBankBlockEntity.java` |
+| Creative power block is an infinite FE source | `CreativePowerBlockEntity.java` |
+
+### The change
+
+- `src/runtime.rs`: `Neighbour::Energy` and `ConduitKind::Energy` (connects to
+  conduits and energy handlers, both extract and insert on by default with
+  `always_active`, red channels and priority 0 - upstream's
+  `EnergyConduitConnectionConfig.DEFAULT`); `ENERGY_TRANSFER_RATE` (8000),
+  `BASIC_CAPACITOR_BANK_CAPACITY` (500,000), `energy_move_limit`,
+  `EnergyPort` + `energy_ports` (connected sides with their flags) and
+  `energy_allocation` (rate, source-capped, split over destination rooms in
+  order).
+- `src/support.rs`: `enderio:energy_conduit` on the same `enderio:conduit`
+  block entity type; `neighbour` reports a side reaching an energy handler as
+  `Neighbour::Energy`; `energy_endpoints` (every connected face whose
+  neighbour answers `ENERGY`, extraction gated by the redstone control),
+  `energy_destinations` (insert sides, highest priority first, self path
+  skipped) and `energy_network_tick` (each extract side pulls up to 8000 FE
+  from its neighbour and hands it to the insert destinations through
+  `move_energy`); `ConduitEnergy`, the `ENERGY` capability of the conduit
+  (upstream's `EnergyConduitStorage` proxy: a push into an extract side
+  forwards inside the caller's transaction); the basic capacitor bank block
+  entity and its `block_energy` buffer; the `/enderio energy <pos> [set <n> |
+  push <side> <n>]` command; commands, probe and screen resolve the energy
+  conduit too.
+- Content: `enderio:energy_conduit` (block declaration, multipart blockstate,
+  core/arm/item models on the carried upstream energy texture, item
+  definition, lang, self-drop loot, recipe) and `enderio:basic_capacitor_bank`
+  (block declaration, block/item models on the carried upstream bank texture,
+  lang, self-drop loot), both in the creative tab.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.13 section: **61 passed** at `7ec3f5b`. The
+energy tests were written red-first by the session that started this slice,
+but that session died in the provider outage and **its hosted red log was
+not preserved**, so no red unit run is claimed here. The first preserved
+hosted run, **49889866796**, was already green on the ladder (**68 passed**,
+`unit.log` EXIT:0) and red only in the e2e: `FAIL: the consumer bank held
+'{"ok":true,"ticks":2262}'` - the harness parsed a `ctl` reply instead of the
+`Energy at` chat line (a `tools/e2e.sh` defect, fixed at 22:41; a rerun was
+dispatched). The final run below is green, and the SELFTEST inversion proves
+the headline e2e assertion can fail.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full run=49902467003`
+(`ROUTE_RATIONALE=github primary (pipeline order: 1 GitHub Actions, 2
+Cloudflare Builds, 3 CircleCI; GH core 92%)`; no other backend tried). Test
+branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`0dff7af390d1b04491c170e827b1155222f2b455` carried the exact slice bytes;
+run **49902467003** `conclusion=success`, released launcher 0.2.110 direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **68 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build | `EXIT:0` - `launcher-build.log` |
+| e2e default (control + A-Y + F same run) | `PASS: ...` + `EXIT:0` - `e2e-hosted-49902467003.log` |
+| SELFTEST inverted | `FAIL: SELFTEST: the consumer bank holds 8000 FE, so the check is alive` + `EXIT:1` - `e2e-hosted-selftest-49902467003.log` |
+| package x2 (`cargo horizon-mod build` twice) | **byte-identical**, **114,650 B**, 69 files, no `Cargo.lock` packed, version inside `0.2.14` |
+| check / fits | exit 0 / `7ec3f5b  made for` |
+| package sha256 | `b8aa8fc29005648dc8adc57a23671f342748c787b779b41070ba84de8bb235f4` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49902467003, leg Y)
+
+```
+== Y: the energy conduit moves FE from an extract side to an insert side ==
+  energy conduit state: enderio:energy_conduit[down=false,east=true,north=false,south=false,up=false,west=true]
+  consumer before: 0, after: 8000; source after: 0
+  no conduit: consumer 0, source 8000
+  push west 4000: consumer 4000
+  push west with extract off: consumer 0
+```
+
+Every reading is a parsed `/enderio energy` chat line (`Energy at X,Y,Z:
+stored/capacity FE`): the consumer bank read 0 before and 8000 after, the
+source bank 8000 -> 0, so one move carried exactly the conduit's 8000 FE
+per-tick rate; with the conduit replaced by air nothing moved and the source
+kept its 8000 (the differential); a neighbour's 4000 FE push into the west
+side reached the consumer through the conduit's `ENERGY` proxy, and the same
+push delivered 0 once west stopped extracting. Each would fail if the
+network move, the capability proxy or the per-side extract gate were
+dropped. `SELFTEST=1` inverts the consumer assertion (it held 8000) and the
+run exits 1; the 0.2.13 redstone legs and every earlier leg re-ran green in
+the same run.
+
+Visual: screenshots read-open 2 frame(s), sha256 0974e605cf80b47938eedef560b63a8a81c3f13de9d8640f8d5d114a5dd3f273, 8fd0fe5170b4e5ef2c3759b7a5f90538990205dac8410203248befee476d22bb, verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **energy conduit block/item, FE move extract -> insert, 8000/tick rate cap, handler buffer before/after** (this slice) | **tested** | Y: consumer 0 -> 8000, source 8000 -> 0; unit `the_energy_conduit_rate_is_the_jars_energy_data`, `an_energy_move_fills_destinations_in_order_up_to_the_rate` |
+| no-conduit differential | **tested** | Y: with air nothing moved, the source kept 8000 |
+| `ENERGY` capability proxy (a neighbour's push forwards to insert sides) | **tested** | Y: push west 4000 -> consumer 4000; push with extract off -> 0 |
+| **basic capacitor bank block/item, 500,000 FE buffer, `/enderio energy` set/read** | **tested** | Y: both banks placed and read (`0/500000`, `8000/500000`), `set 8000` written; unit `the_energy_conduit_defaults_and_capacitor_bank_buffer_are_upstreams` |
+| energy conduit per-side defaults (insert/extract on, always_active, red channels, priority 0) | **tested** | unit `the_energy_conduit_defaults_insert_and_extract_with_always_active`, `an_energy_config_round_trips_through_its_saved_masks` |
+| redstone control gating energy extraction | **unit only** | `can_extract` on the same path the item legs G/H prove in game; not re-exercised in game for this kind (Y runs always_active) |
+| creative power source block | **not ported** | machine block; the second capacitor bank is the FE source in Y (deviation from the brief's example, same capability) |
+| bundle, facades, wrench, waterlogging, fluid conduit; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the 8000 FE rate, the both-ways
+default and the self-feed skip (GH-1384) are upstream's own rules and are
+ported as written. The one deviation is the harness rig (two capacitor banks
+instead of a creative power block), not a behaviour change.
+
+### Changelog (0.2.14)
+
+> **0.2.14 - the energy conduit.** A third conduit block,
+> `enderio:energy_conduit`, on the same conduit block entity: it moves FE
+> between the energy handlers its connected sides reach. An extract side
+> pulls up to the conduit's 8,000 FE per tick from its neighbour and hands
+> it to the insert sides in priority order (upstream's
+> `EnergyConduitStorage`), and the conduit's `ENERGY` capability forwards
+> what a neighbour pushes into an extract side inside the caller's
+> transaction. The basic capacitor bank joins as the energy endpoint: a
+> 500,000 FE buffer on every side, read and written by `/enderio energy`.
+> Proven in game: a bank - conduit - bank rig moved its 8,000 FE one way,
+> nothing with the conduit removed, a 4,000 FE proxy push arrived, and the
+> same push was refused with extraction off. Package: **114,650 B**, 69
+> files, sha256
+> `b8aa8fc29005648dc8adc57a23671f342748c787b779b41070ba84de8bb235f4`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
 ## Next slice
 
-Gap 1's remainder, in order (`## Slice boundary and gaps` item 1): **item
-priority** — per-side extract ordering clamped −9999..9999
-(`ItemConduitConnectionConfig.withPriority`, `java:134-138`; upstream sorts
-extract connections by it in `ConduitNetworkImpl`), saved beside the
-channels and set by an operator command stand-in like the others. Why it
-fits the tier: same per-side-configuration shape as redstone control,
-filters, tiers and channels in this deep-tier conduit slice — no screen,
-no new block. In-game assertion that proves it: a two-source rig where the
-low-priority extract side would win in face order but the high-priority
-side's items land first when the destination can take only one cycle's
-budget (parsed counts show the priority source drained first); a
-priority-0 control pair keeps face order. After priority: **self-feed**,
-then gap 2's conduit screen.
+Gap 4's next family: the **fluid conduit** - the conduit type that moves
+fluids between the fluid handlers its connected sides reach, the same
+capability shape as this slice's energy conduit (the pin ships fluid tanks
+and the fluid capability hooks). Why it fits the tier: a capability-carrying
+conduit on the same block entity and connection state, a machines-tier
+capability job under the same `deep` row. In-game assertion: a tank holding
+water beside a fluid conduit feeding a second tank, asserting the receiving
+tank's fluid amount before and after with `/enderio fluid` (the energy
+command's shape) and 0 with the conduit removed (differential), with an
+inverted SELFTEST. After it: facades, the Yeta Wrench and the bundle. The
+redstone conduit and the energy conduit are done.
