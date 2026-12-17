@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.14**.
+campaign of slices. Current package: **0.2.15**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -39,9 +39,16 @@ content is carried from the exact ATM10 jar - provenance in
   side inside the caller's transaction (upstream's `EnergyConduitStorage`).
 - **Basic capacitor bank** (`enderio:basic_capacitor_bank`, 0.2.14): a
   500,000 FE buffer on every side, read and written by `/enderio energy`.
-- `/enderio info|config|tier|filter|channel|priority|energy` - operator-only
-  diagnostics that read and write the same block-entity configuration the
-  screen and probe use.
+- **Fluid conduit** (`enderio:fluid_conduit`, 0.2.15): moves fluids between the
+  fluid handlers its connected sides reach. Every 5 ticks (the type's tick
+  rate) each extract side spends up to 1,000 mB (200 mB/tick) filling the
+  insert sides in priority order; defaults are upstream's (insert off, extract
+  on, `never_active`, green channels).
+- **Basic fluid tank** (`enderio:fluid_tank`, 0.2.15): one 16,000 mB tank on
+  every side, read and filled by `/enderio fluid`.
+- `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
+  operator-only diagnostics that read and write the same block-entity
+  configuration the screen and probe use.
 
 ## Layout
 
@@ -61,7 +68,7 @@ enderio.hmod          the deliverable
 
 - Place conduits between containers/handlers; a conduit joins another conduit
   and whatever its kind can reach (item: inventory, energy: energy handler,
-  redstone: every non-air neighbour).
+  fluid: fluid handler, redstone: every non-air neighbour).
 - The item conduit's defaults are upstream's: extract on every side, insert
   nowhere, redstone control `never_active` - set the source side's control and
   the destination's insert, e.g. `/enderio config <x> <y> <z> west redstone always_active`
@@ -69,14 +76,18 @@ enderio.hmod          the deliverable
 - The energy conduit defaults to insert and extract on every side,
   `always_active`, so a placed conduit moves FE both ways until a side is turned
   off: `/enderio config <x> <y> <z> west insert off`.
+- The fluid conduit's defaults are upstream's too: extract on every side,
+  insert nowhere, `never_active` - same commands, one side at a time.
 - `/enderio energy <x> <y> <z>` reads a capacitor bank's stored/capacity FE;
   `set <n>` writes it and `push <side> <n>` calls the `ENERGY` capability on that
   side as a neighbour machine would.
+- `/enderio fluid <x> <y> <z>` reads a tank's contents; `set <n>` fills it with
+  water and `clear` drains it.
 
 ## What it does not do yet
 
-The fluid conduit, the bundle, facades, the Yeta Wrench, waterlogging; machines,
-the creative power source, the mobs, armour and items, and the alloy system.
+The bundle, facades, the Yeta Wrench, waterlogging; machines, the creative power
+source, the mobs, armour and items, and the alloy system.
 Each is a later slice - the full list is in [notes.md](notes.md).
 
 ## Building

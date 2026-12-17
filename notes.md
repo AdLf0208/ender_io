@@ -2279,9 +2279,9 @@ run **49902467003** `conclusion=success`, released launcher 0.2.110 direct.
 | native-build | `EXIT:0` - `launcher-build.log` |
 | e2e default (control + A-Y + F same run) | `PASS: ...` + `EXIT:0` - `e2e-hosted-49902467003.log` |
 | SELFTEST inverted | `FAIL: SELFTEST: the consumer bank holds 8000 FE, so the check is alive` + `EXIT:1` - `e2e-hosted-selftest-49902467003.log` |
-| package x2 (`cargo horizon-mod build` twice) | **byte-identical**, **114,650 B**, 69 files, no `Cargo.lock` packed, version inside `0.2.14` |
+| package x2 (`cargo horizon-mod build` twice) | **byte-identical**, **112,045 B**, 68 entries, no `Cargo.lock` packed, version inside `0.2.14` |
 | check / fits | exit 0 / `7ec3f5b  made for` |
-| package sha256 | `b8aa8fc29005648dc8adc57a23671f342748c787b779b41070ba84de8bb235f4` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+| package sha256 | `7b23b307b07d5490626fa22ee79abc175aa7e39feb502db7b375cd3736629c11` (both builds; deployed at `ports/enderio/enderio.hmod`) |
 
 ### In game at this pin (run 49902467003, leg Y)
 
@@ -2342,9 +2342,9 @@ instead of a creative power block), not a behaviour change.
 > 500,000 FE buffer on every side, read and written by `/enderio energy`.
 > Proven in game: a bank - conduit - bank rig moved its 8,000 FE one way,
 > nothing with the conduit removed, a 4,000 FE proxy push arrived, and the
-> same push was refused with extraction off. Package: **114,650 B**, 69
-> files, sha256
-> `b8aa8fc29005648dc8adc57a23671f342748c787b779b41070ba84de8bb235f4`;
+> same push was refused with extraction off. Package: **112,045 B**, 68
+> entries, sha256
+> `7b23b307b07d5490626fa22ee79abc175aa7e39feb502db7b375cd3736629c11`;
 > `check` exit 0, `fits 7ec3f5b` made for.
 
 ## Next slice
@@ -2360,3 +2360,199 @@ tank's fluid amount before and after with `/enderio fluid` (the energy
 command's shape) and 0 with the conduit removed (differential), with an
 inverted SELFTEST. After it: facades, the Yeta Wrench and the bundle. The
 redstone conduit and the energy conduit are done.
+
+## Fluid conduit (0.2.15, 2026-12-17)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 4's third family: the **fluid conduit** -
+the conduit type moving fluids between the fluid handlers its connected sides
+reach - plus the **basic fluid tank** as its fluid endpoint. Package **0.2.15**
+(was 0.2.14).
+
+Merge state measured at gate (2026-12-17 ~01:15Z with `gh`): registry `main`
+head **0.2.12**, PR **#2655** (`Update enderio 0.2.13`) **open**
+(`mergedAt` null) - so **0.2.15 is unused** on main and in the open PR (0.2.14 is
+this port's own delivered bytes). No PR action in this slice. Gate log:
+`evidence/enderio/fluid-0.2.15/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Licence | rank 0, dispatchable | `licence-gate.py enderio` exit 0 (`Unlicense status=ported`) |
+| Registry route | ours on main, Update never Add | `dispatch-gate.py enderio` exit 0 (`OURS on main (status=ported)`) |
+| Fluid capability at `7ec3f5b` | expressible | `FLUIDS` (`CapabilityKey<dyn ResourceHandler<FluidResource>>`, `fluid_capability.rs:236`), `move_resources<R>` generic (`resource.rs:591`), `host.fluid_key` |
+| Mod block tanks | expressible | `Registrar::block_fluids(&block, ModFluidTanks)`, contents in the BE compound under `fluids` (`hooks/notes.rs:1611`) |
+| Source / destination rigs | expressible | the basic fluid tank is a declared 16-bucket tank; `/enderio fluid` reads and fills it through the real `FLUIDS` path |
+| Fluid conduit capability proxy | **not upstream** | `EIOConduitTypes.FLUID` exposes no fluid capability (`exposeCapability` is on ENERGY only), so this port adds none either - the ticker pulls from extract handlers |
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cace…`, shallow clone
+`/tmp/opencode/enderio-upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| Per-side config: `isInsert` **false**, `insertChannel` GREEN, `isExtract` **true**, `extractChannel` GREEN, `NEVER_ACTIVE`, `extractRedstoneChannel` RED, `insertPriority` 0 | `FluidConduitConnectionConfig.java:24-25` |
+| `canInsert` is the toggle; `canExtract` is the toggle and the redstone control on the side's signal | same file, the two overrides below the codec |
+| Transfer rate 200 mB/tick | `data/enderio/enderio/conduit/fluid.json` (`transfer_rate: 200`) |
+| The type ticks every 5 ticks; one tick drains each extract tank up to `200 x 5 = 1000` mB and fills insert paths in order, each capped by the path's min conduit rate | `EIOConduitTypes.java:56-63`; `FluidConduitTicker.java:44-52,69-124`; `FluidConduit.java:82` |
+| Connections reach blocks with a fluid handler | `FluidConduit.java:91-94` |
+| Basic fluid tank capacity 16 buckets (pressurized 32) | `FluidTankBlockEntity.java:49,62` |
+| Upstream gametests: water tank -> conduit -> tank transfer, distance priority, manual insert priority | `FluidConduitTests.java:43-79,86-142` |
+
+### The change
+
+- `src/runtime.rs`: `Neighbour::Fluid` and `ConduitKind::Fluid` with upstream's
+  fluid defaults (insert off, extract on, `never_active`, green channels,
+  priority 0); `FLUID_TRANSFER_RATE` (200), `FLUID_TICKS_PER_CYCLE` (5),
+  `FLUID_TRANSFER_PER_CYCLE` (1000), `FLUID_TANK_CAPACITY` (16,000); `is_cycle`
+  (the generic cycle predicate `is_cycle_tick` now delegates to). The capability
+  helpers the fluid move shares were renamed to one concept one name:
+  `EnergyPort` -> `TransferPort`, `energy_ports` -> `transfer_ports`,
+  `energy_allocation` -> `transfer_allocation`, `energy_move_limit` ->
+  `move_limit` (behaviour unchanged; the energy tests assert the same values).
+- `src/support.rs`: `enderio:fluid_conduit` on the same `enderio:conduit`
+  block entity type; `fluid_handler` (the `FLUIDS` capability of a neighbour);
+  `Neighbour::Fluid` for a side reaching one; `fluid_endpoints` (extraction
+  gated by the redstone control), `fluid_destinations` (insert sides, priority
+  first, self path skipped), `fluid_network_tick` (every 5 ticks each extract
+  side spends one 1000 mB budget through `move_resources` over the insert
+  destinations); `basic_fluid_tank_tanks()` (one 16,000 mB tank, every face,
+  fill and drain); `/enderio fluid <pos> [set <amount> | clear]`; commands,
+  probe and screen resolve the fluid conduit too.
+- `src/lib.rs`: the fluid conduit's block part and the tank's block entity type
+  + `block_fluids`.
+- Content: `enderio:fluid_conduit` (block declaration, multipart blockstate,
+  core/arm/item models on the carried upstream fluid texture, item definition,
+  lang, self-drop loot, recipe) and `enderio:fluid_tank` (block declaration,
+  block/item models on the carried upstream tank texture, lang, self-drop loot,
+  recipe), the `c:glass_blocks`, `c:glass_blocks/clear` and `c:ingots/iron`
+  stand-in tags, both in the creative tab. Recorded deviations: the tank is a
+  cube with no `facing` (upstream's facing model is a 20 KB fluid-rendering
+  body), and the recipes use the same stand-in tags as the tier recipes.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.14 section: **68 passed** at `7ec3f5b`. RED first:
+the six fluid runtime tests were written against the missing surface and pushed
+(`bf6132a`). The first run **49949241240** failed at `fmt` EXIT:1 before the
+unit step (one over-long assert line; kept attempt). Formatted, re-pushed, run
+**49952654892** is the red unit log (`sdk-test-red.log`):
+**36 errors, `EXIT:101`** - `E0425 cannot find value FLUID_TRANSFER_RATE /
+FLUID_TICKS_PER_CYCLE / FLUID_TRANSFER_PER_CYCLE / FLUID_TANK_CAPACITY /
+move_limit / is_cycle` and `E0599 no variant named Fluid for Neighbour /
+ConduitKind`.
+
+Green attempts, all kept:
+- **49960912482**: unit green (76 passed) and the e2e failed at leg T's screen open
+  (a flake: the rerun passed T); the rerun then failed at V - the new craft
+  cases' `clear @s` wiped the enhanced conduit parked in hotbar slot 0. Fixed by
+  running `enhanced` last (`tools/e2e.sh`, comment in place).
+- **49963550618**: ladder 76 passed, e2e `PASS` + `EXIT:0`, but the inverted
+  SELFTEST leg was rejected by the workflow's marker gate: each of three
+  attempts failed as required (`FAIL: SELFTEST: the consumer tank holds 1000 mB,
+  so the check is alive` + `EXIT:1`) without the `(selftest, must fail)` marker
+  text the gate greps for. The marker was added to the Z and X inversions.
+- **49978333222** (final): ladder **76 passed**, e2e `PASS` + `EXIT:0`, inverted
+  SELFTEST `FAIL: SELFTEST: the consumer tank holds 1000 mB, so the check is
+  alive (selftest, must fail)` + `EXIT:1`.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full` (route rationale: "github primary
+(pipeline order: 1 GitHub Actions, 2 Cloudflare Builds, 3 CircleCI; GH core
+93%)"; no other backend tried). Test branch `test/github-actions-enderio` on
+`AdLf0208/ender_io` carried the exact slice bytes; final run **49978333222**
+`conclusion=success`, released launcher 0.2.110 direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **76 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build | `EXIT:0` - `launcher-build.log` |
+| e2e default (control + A-Z + F same run) | `PASS: ...` + `EXIT:0` - `e2e-hosted-49978333222.log` |
+| SELFTEST inverted | `FAIL: SELFTEST: the consumer tank holds 1000 mB, so the check is alive (selftest, must fail)` + `EXIT:1` - `e2e-hosted-selftest-49978333222.log` |
+| package x2 (`cargo horizon-mod build` twice) | **byte-identical** (`cmp` clean), **123,091 B**, 88 entries, no `Cargo.lock` packed, version inside `0.2.15` |
+| check / fits | exit 0 / `7ec3f5b  made for` (local signed channel) |
+| package sha256 | `0832e10faa0583bf0e730e45b2a124bab14693c8d33be267cbf89749dc3a35e5` (both builds; deployed at `ports/enderio/enderio.hmod`) |
+
+### In game at this pin (run 49978333222, leg Z)
+
+```
+== Z: the fluid conduit moves fluid from an extract side to an insert side ==
+  fluid conduit state: enderio:fluid_conduit[down=false,east=true,north=false,south=false,up=false,west=true]
+  consumer before: 0 mB; source read 0 mB
+  first cycle jump: 1000 (source now 0)
+  consumer after: 2000, source after: 0
+  no conduit: consumer 0, source 2000
+PASS: ... and the fluid conduit's first cycle moved exactly its 1000 mB budget (200 mB/tick x the type's 5-tick rate) from a 2000 mB source tank into a second tank, delivered the remaining 1000, and moved nothing with the conduit removed, and the fluid conduit and fluid tank recipes each crafted with ingredients consumed
+```
+
+Every reading is a parsed `/enderio fluid` chat line (`Fluid at X,Y,Z: n/16000
+mB in 1 tank(s)`): the consumer read 0 before, the first observed cycle landed
+exactly 1000 mB (the 200 mB/tick rate times the type's 5-tick cycle - the poll
+is shorter than a cycle, so the first non-zero reading is one cycle), the
+remaining 1000 followed, and with the conduit replaced by air nothing moved and
+the source kept its 2000 (the differential). Each would fail if the cycle
+budget, the tank capability or the per-side extract/insert pairing were
+dropped. `SELFTEST=1` inverts the first-jump assertion after every earlier leg
+and the run exits 1. The 0.2.14 legs (control, A-Y, F) re-ran green in the same
+run.
+
+Visual: screenshots read-open 3 frame(s), sha256 a99d88d7..., deddee36..., 99e98bae..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **fluid conduit block/item, mB move extract -> insert, 1000 mB per 5-tick cycle, tank readouts before/after** (this slice) | **tested** | Z: consumer 0 -> 2000, source 2000 -> 0, first cycle exactly 1000; unit `the_fluid_conduit_rate_is_the_jars_fluid_data`, `a_fluid_move_fills_destinations_in_order_up_to_the_rate` |
+| no-conduit differential | **tested** | Z: with air nothing moved, the source kept 2000 |
+| **basic fluid tank block/item, 16,000 mB tank, `/enderio fluid` set/clear/read** | **tested** | Z: both tanks placed and read (`0/16000 mB in 1 tank(s)`), set and clear drives the transfer |
+| fluid conduit per-side defaults (insert off, extract on, never_active, green channels, priority 0) | **tested** | unit `the_fluid_conduit_defaults_match_upstreams_fluid_config`, `the_fluid_conduit_defaults_and_tank_declaration_are_upstreams` |
+| redstone control gating fluid extraction | **unit only** | `can_extract` on the same path the item legs G/H prove in game; Z runs always_active |
+| fluid conduit filters (extract/insert filter items) | **not ported** | needs the filter items (gap 2/3); the item conduit's per-side command lists stand in only for items |
+| tank facing model / fluid renderer | **not ported** | the tank is a cube (deviation above); upstream's model is a fluid-rendering body |
+| bundle, facades, Yeta Wrench, waterlogging; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the 200 mB rate, the 5-tick type rate,
+the one-way defaults and the priority path ordering are upstream's own rules and
+are ported as written. The tank's cube model and the tag stand-ins are recorded
+deviations, not defect fixes.
+
+### Changelog (0.2.15)
+
+> **0.2.15 - the fluid conduit.** A fourth conduit block,
+> `enderio:fluid_conduit`, on the same conduit block entity: it moves fluids
+> between the fluid handlers its connected sides reach. Every five ticks (the
+> type's rate) an extract side spends up to 1,000 mB (200 mB/tick) filling the
+> insert sides in priority order, and a fresh conduit extracts on every side
+> under upstream's `never_active` control until you set it. The basic fluid tank
+> joins as the fluid endpoint: one 16,000 mB tank on every side, read and
+> filled by `/enderio fluid <pos> [set <n> | clear]`. Proven in game: a tank -
+> conduit - tank rig moved exactly its first cycle's 1,000 mB budget from a
+> 2,000 mB source, delivered the rest, and moved nothing with the conduit
+> removed; both new recipes crafted with ingredients consumed. Package:
+> **123,091 B**, 88 entries, sha256
+> `0832e10faa0583bf0e730e45b2a124bab14693c8d33be267cbf89749dc3a35e5`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+Gap 3's next family: **facades** - the block-shaped cover that hides a conduit
+behind another block's appearance. The exact gap line: "3. the bundle (several
+types in one block), facades, the Yeta Wrench, waterlogging (the Conduit Probe
+is ported since 0.2.12)". Why it fits the tier: a facade is a per-face cover on
+the existing conduit block entity - a saved face value plus a block-state/model
+selection, content and block-state work with no new capability, so it is the
+cheapest next family in the same `deep` row. In-game assertion: place a conduit,
+apply a facade item to one face, and assert `ctl block` shows the facade's own
+block state on that face while the conduit still links and moves (the `ctl
+container` counts before/after), then break it and assert `ctl break` returns
+the facade item - with a no-facade control that shows the bare conduit. After
+it: the Yeta Wrench and the bundle.
