@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.15**.
+campaign of slices. Current package: **0.2.16**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -46,6 +46,14 @@ content is carried from the exact ATM10 jar - provenance in
   on, `never_active`, green channels).
 - **Basic fluid tank** (`enderio:fluid_tank`, 0.2.15): one 16,000 mB tank on
   every side, read and filled by `/enderio fluid`.
+- **Facades** (0.2.16): a carried `Conduit Facade` item covers one conduit face
+  (right-click that face with it held); the cover is saved per face in the
+  block entity, selected by the block's `facade_<face>` state, and returned by
+  the block's loot when it is broken. A cover is no capability: the conduit
+  keeps moving its items, fluids, FE or redstone under it. The painted
+  appearance of the block behind the facade is not rendered yet (a static
+  plate stands in; the painted-block renderer and the painting machine are
+  later work).
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
@@ -86,7 +94,7 @@ enderio.hmod          the deliverable
 
 ## What it does not do yet
 
-The bundle, facades, the Yeta Wrench, waterlogging; machines, the creative power
+The bundle, the Yeta Wrench, waterlogging; machines, the creative power
 source, the mobs, armour and items, and the alloy system.
 Each is a later slice - the full list is in [notes.md](notes.md).
 

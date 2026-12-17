@@ -2556,3 +2556,208 @@ block state on that face while the conduit still links and moves (the `ctl
 container` counts before/after), then break it and assert `ctl break` returns
 the facade item - with a no-facade control that shows the bare conduit. After
 it: the Yeta Wrench and the bundle.
+
+## Facades (0.2.16, 2026-12-17)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 3's next family: **facades** - the
+block-shaped cover that hides a conduit behind another block's appearance.
+This slice is the per-face cover on the existing conduit block entity: a
+carried `Conduit Facade` item covers one face, the saved item lives in the
+block entity, the block's `facade_<face>` property selects the plate model,
+and the block's loot returns the facade. Package **0.2.16** (was 0.2.15).
+Gate log with every verdict: `../_shared/evidence/enderio/facades-0.2.16/gate.log`.
+
+Merge state measured at gate (2026-12-17): `main` entry head **0.2.12**, PR
+**#2655** (`Update enderio 0.2.15`, branch `submit/enderio-0.2.13`) **open**
+(`mergedAt` null) - so **0.2.16 is unused** on main and in the open PR. No PR
+action in this slice.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone in
+`/tmp/opencode/enderio-upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| The facade is an item (`ConduitFacadeItem`, a BlockItem of the bundle block) valid only with a paint component; four types (basic/hardened/transparent/transparent_hardened) ride `enderio:facade_type`, the paint rides `enderio:block_paint` | `ConduitFacadeItem.java`; `FacadeType.java`; `ComponentBackedConduitFacadeProvider.java`; `EIODataComponents.java` |
+| It is applied by right-clicking a conduit (`addFacade`): refused while one exists, shrunk unless creative, the stack saved in the block entity (`FACADE_PROVIDER_KEY`) | `ConduitBundleBlock.java` (`addFacade`, `setPlacedBy`) |
+| **One facade per bundle**, not per face; it covers the whole block | `ConduitBundleBlockEntity.java:104,1094-1140,1410-1491` |
+| On break with facades visible (the held item not in the `hide_facades` tag = yeta wrench + conduit) the facade item drops and the conduit stays; otherwise the conduit drops | `ConduitBundleBlock.java` (`onDestroyedByPlayer`); `FacadeUtil.java`; the jar's `hide_facades` tag |
+| Its appearance is a client renderer: the painted block's whole model is drawn over the bundle | `ConduitFacadeRendering.java` |
+| The paint comes from the painting machine (`enderio:painting` recipes) | the jar's `data/enderio/recipe/painting/*.json` |
+
+### The change
+
+- `src/runtime.rs`: `FACADE_ITEM` (the carried basic facade),
+  `facade_property(face)` (`facade_down`..`facade_east`, the model selector),
+  `face_towards(normal)` (a click's hit normal to a face), and
+  `ConduitConfig::facade(face)`/`with_facade(face, Option<String>)` saved
+  through `Saved.facades` (an empty saved id reads as no facade).
+- `src/support.rs`: the facade keys `facade0`..`facade5` in the block entity
+  compound (absent/empty = bare, so a pre-facade world is unchanged);
+  `ConduitClick::use_item_on` applies a held facade to the clicked face first
+  (`apply_facade`: saves the item id, writes the `facade_<face>` property,
+  consumes one item outside creative, passes the click on when the face is
+  covered or the hand holds no facade); `show_facades` reconciles the six
+  properties from the saved data every level tick, so a restored world heals;
+  `main_hand_holds` (generalized from the probe's guard) keeps the predicted
+  empty off-hand click from opening the conduit screen under the facade.
+- Content: the `enderio:conduit_facade` item (carried texture, item model and
+  definition, lang, creative tab) and the `conduit_facade` shaped recipe (the
+  binder ring); six `facade_<face>` boolean properties on all four conduit
+  blocks; a plate multipart entry per face (the carried facade texture,
+  rotated as the arms are) and the arm hidden on a facaded face; one facade
+  loot pool per face on each conduit's loot table.
+- `tools/craft_tier.py` + `tools/e2e.sh`: a `facade` craft case (leg V), leg
+  AA (below), and the `open_screen` bounded retry (the screen-open flake,
+  already recorded at 0.2.15, cost two runs here; each miss is now quoted).
+
+### Recorded deviations
+
+- **Per face, not per bundle.** Upstream keeps one facade provider for the
+  whole bundle and renders the painted block over all of it; this port saves
+  one facade per face because the block state (not a renderer) selects the
+  cover. On the single-conduit rigs of this port the two coincide for one
+  face; a bundle with several facades is a superset upstream does not have.
+- **The plate, not the painted block.** Upstream draws the painted block's
+  model through a client renderer (`ConduitFacadeRendering`); this port draws
+  a static plate with the facade texture. The painted appearance needs
+  `block_entity_submit` (present at the pin) and the painting machine
+  (gap 5, `enderio:painting`), so it is later work: the paint value is not
+  carried and the facade item is not painted.
+- **No staged break.** Upstream's break drops the facade and keeps the
+  conduit (then a second break drops it); this port's loot table drops both in
+  one break. A facaded conduit also returns its facade from an explosion,
+  where upstream destroys it (the facade pools carry no `survives_explosion`).
+- **Hardened/transparent facades, the hide_facades wrench behaviour, and the
+  painting recipes** are not ported (the Yeta Wrench is the next family; the
+  other three facade items need the painting machine).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.15 section: **76 passed** at `7ec3f5b`. RED
+first, hosted (run **49993824226**, `unit.log` EXIT:101): **77 passed; 4
+failed** - `a_facade_round_trips_through_the_saved_config`,
+`a_facade_does_not_change_a_sides_transfer_settings`,
+`the_facade_state_property_names_follow_the_face_names` (`not yet
+implemented: the per-face facade write` / `the facade state property name`)
+and support `the_facades_round_trip_through_the_saved_compound`
+(`../_shared/evidence/enderio/facades-0.2.16/sdk-test-red.log`). The first
+red push (run 49985647674) did not compile (`[None; FACE_COUNT]` needs
+`Copy`); fixed to `std::array::from_fn` in the red tree.
+
+Green attempts, all kept in their run dirs: run **49996775038** did not
+compile (`E0599` `JavaString::is_empty`, `E0308` `usize` vs `u32` slot);
+run **50003029732** died in leg AA (the chest beside the conduit took the
+click's ray); run **50012796191** died at leg U's screen open (the known
+screen flake, before AA); run **50023752918** reached AA and failed on a
+harness double count (`.. | objects` counts each stack twice; the reply's
+`counts` map is now read); run **50025766728** passed AA's cover, transfer
+and state but the conduit screen had opened from the predicted off-hand
+click, so the break was refused; run **50035565378** passed everything but
+the facade craft (the jar's 1.21.1 recipe shape `{"item": ...}` does not
+load at 26.3 - the string ingredient form does). Final run below.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full run=50039848264`
+(`ROUTE_RATIONALE=github primary (pipeline order: 1 GitHub Actions, 2
+Cloudflare Builds, 3 CircleCI; GH core 85%)`; no other backend tried). Test
+branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`709362e15fa7f4de9458c84415898ea2ff363326` carried the exact slice bytes;
+run **50039848264** `conclusion=success`, released launcher 0.2.110 direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **81 passed**, 0 failed (`sdk-fmt.log`, `sdk-test-green.log`, `sdk-clippy.log`) |
+| native-build | `EXIT:0` - `launcher-build.log` |
+| e2e default (control + A-AA + Y/Z/X/V/F same run) | `PASS: ...` + `EXIT:0` - `e2e-hosted-50039848264.log` |
+| SELFTEST inverted | `FAIL: SELFTEST: the east face shows its facade (facade_east=true), so the check is alive (selftest, must fail)` + `EXIT:1` - `e2e-hosted-selftest-50039848264.log` |
+| package x2 (`cargo horizon-mod build` twice, `cmp`) | **byte-identical**, **128,945 B**, no `Cargo.lock` packed, version inside `0.2.16` |
+| check / fits | exit 0 / `7ec3f5b  made for` (local signed channel) - `sdk-check.log`, `sdk-fits-local.log` |
+| package sha256 | `875d5462d048a31c55d5d7f08c013a7958833179391d6252cea09171ff1a559b` (both builds; deployed at `ports/enderio/enderio.hmod`) - `sdk-sha256.txt` |
+
+### In game at this pin (run 50039848264, leg AA)
+
+```
+== AA: a facade covers one conduit face; the conduit still moves; breaking returns it ==
+  no facade: enderio:conduit[down=false,east=false,facade_down=false,facade_east=false,facade_north=false,facade_south=false,facade_up=false,facade_west=false,north=false,south=false,up=false,west=false]
+  facade click reply: {"block":{... "state":"enderio:conduit[...facade_east=true...]"},"block_before":"...facade_east=false...","changed":true,"inventory_change":{"enderio:conduit_facade":-1},"ok":true,"screen":"playing"}
+  facade items 2 -> 1; state: enderio:conduit[down=false,east=false,facade_down=false,facade_east=true,facade_north=false,facade_south=false,facade_up=false,facade_west=false,north=false,south=false,up=false,west=false]
+  screen after the facade click: {"buttons":[],"screen":"playing"}
+  first move under the facade: target 5 stone, source 0
+  second move under the facade: target 10 stone, source 0
+  break reply: {"block":"minecraft:air","drops":{"enderio:conduit":1,"enderio:conduit_facade":1},"items_left_on_ground":0}
+  bare break reply: {"block":"minecraft:air","drops":{"enderio:conduit":1}}
+PASS: ... EXIT:0        (../_shared/evidence/enderio/facades-0.2.16/e2e-hosted-50039848264.log)
+```
+
+The state line is the parsed `ctl block` state: exactly `facade_east=true`,
+the other five false, written by the click (whose reply shows the state
+before and after and the one consumed item), and the screen stays `playing`.
+The two 5-stone moves are parsed `ctl container` counts, so the conduit still
+transfers under the cover. The break reply is the parsed loot: both the
+conduit and the facade return; the bare conduit's break returns no facade
+(the no-facade control). `SELFTEST=1` inverts the facade-state assertion
+after every earlier leg and exits 1 naming it.
+
+Visual: headless (the run exported no `e2e-shots` artifact and the harness captured no frames; the assertions are parsed states and counts, no visual claim)
+CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **facade applied to one face, saved, selected in the block state, one item consumed** (this slice) | **tested** | AA: `interact 20 100 -6 east` with the facade held; `ctl block` shows `facade_east=true` and the other five false; item count 2 -> 1; screen stays playing |
+| **the conduit keeps moving under the cover** | **tested** | AA: 5 stone then another 5 while the facade is on (target 10) |
+| **breaking a facaded conduit returns the facade item and the conduit** | **tested** | AA: survival `ctl break` reply `drops` has `enderio:conduit_facade` 1 and `enderio:conduit` 1 |
+| no-facade control | **tested** | AA: fresh conduit `facade_<face>=false` on all six faces; a bare conduit's break drops no facade |
+| the facade recipe | **tested** | V: binder ring crafted x1 with ingredients consumed |
+| unit rules | **tested** | `a_facade_round_trips_through_the_saved_config`, `a_facade_does_not_change_a_sides_transfer_settings`, `the_facade_state_property_names_follow_the_face_names`, `a_hit_normal_names_the_face_it_points_at`, `the_facades_round_trip_through_the_saved_compound` |
+| painted appearance (the block behind the facade) | **not ported** | needs the client facade renderer + the painting machine (deviation above) |
+| hardened/transparent facades, painting recipes, wrench removal | **not ported** | items need the painting machine; removal is the Yeta Wrench slice |
+| bundle, Yeta Wrench, waterlogging; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the one-facade rule, the creative
+no-shrink and the visible-facade break rule are upstream's own behaviour and
+are ported (the per-face storage and the one-break loot are recorded
+deviations, not defect fixes).
+
+### Changelog (0.2.16)
+
+> **0.2.16 - facades.** A carried `Conduit Facade` item covers one conduit
+> face: right-clicking that face with it held saves the facade in the
+> conduit's block entity, sets the block's `facade_<face>` state (which swaps
+> the face's arm for a facade plate) and consumes one item outside creative.
+> The cover is no capability - the conduit keeps moving items, fluids, FE or
+> redstone under it - and breaking the block returns the facade item and the
+> conduit. Deviation recorded: upstream keeps one facade per bundle and
+> renders the painted block through a client renderer; this port covers per
+> face with a static plate, and the painting machine's painted appearance is
+> later work. Package: **128,945 B**, sha256
+> `875d5462d048a31c55d5d7f08c013a7958833179391d6252cea09171ff1a559b`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+Gap 3's next family: the **Yeta Wrench** - the tool that cycles a conduit
+side's configuration and hides facades while held. The exact gap line: "3.
+the bundle (several types in one block), facades, the Yeta Wrench,
+waterlogging (the Conduit Probe is ported since 0.2.12)". Why it fits the
+tier: an item with one `on_item_use_first` (upstream `YetaWrenchItem` cycles a
+side config), a carried recipe and a loot condition - content and item-part
+work on the existing block entity, no new capability. In-game assertion:
+select the wrench, break a facaded conduit and assert `ctl break` returns the
+conduit (with the wrench in hand, upstream's `hide_facades` tag shows the
+facades as hidden) while the same break without it returns the facade too,
+and right-click a conduit face and assert `/enderio info` reads the cycled
+per-side configuration. The plate-hiding while held is per-player and needs a
+renderer (`block_entity_submit`), so it stays a recorded gap unless the
+block-state route can express it. After it: the bundle and waterlogging.
