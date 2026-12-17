@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.16**.
+campaign of slices. Current package: **0.2.17**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -54,6 +54,12 @@ content is carried from the exact ATM10 jar - provenance in
   appearance of the block behind the facade is not rendered yet (a static
   plate stands in; the painted-block renderer and the painting machine are
   later work).
+- **Yeta Wrench** (0.2.17): cuts a conduit face's connection (saved per face,
+  drawn off, out of the network and every conduit kind's ports) and restores
+  it where a neighbour reconnects; while a `hide_facades` item (the wrench or
+  the conduit item) is held a broken conduit returns no facade item. The
+  per-player plate hiding needs a renderer and is not ported; no recipe yet
+  (it needs `enderio:grains_of_infinity`).
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
