@@ -2665,12 +2665,15 @@ load at 26.3 - the string ingredient form does). Final run below.
 
 ### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
 
-`ROUTE_DECISION backend=github kind=full run=50039848264`
-(`ROUTE_RATIONALE=github primary (pipeline order: 1 GitHub Actions, 2
-Cloudflare Builds, 3 CircleCI; GH core 85%)`; no other backend tried). Test
-branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
-`709362e15fa7f4de9458c84415898ea2ff363326` carried the exact slice bytes;
-run **50039848264** `conclusion=success`, released launcher 0.2.110 direct.
+`ROUTE_DECISION backend=sengi kind=full runner_label=sengi-basic-4-ubuntu-2404`
+(GitHub Actions on a Sengi managed runner: the dispatch-time queue saw the
+GitHub-hosted concurrency cap reached, and Sengi is the queue's third pipeline
+after Cloudflare, which is platform-ineligible for slice kinds; no other
+backend tried). Test branch `test/github-actions-enderio` on
+`AdLf0208/ender_io` carried the exact slice bytes; final acceptance run
+**50057677942** `conclusion=success` (an earlier full run, 50039848264, was
+the same code bytes green on GitHub-hosted runners: ladder 81 passed, e2e
+PASS + `EXIT:0`, SELFTEST `EXIT:1`).
 
 | Step | Result |
 |---|---|
@@ -2678,9 +2681,9 @@ run **50039848264** `conclusion=success`, released launcher 0.2.110 direct.
 | native-build | `EXIT:0` - `launcher-build.log` |
 | e2e default (control + A-AA + Y/Z/X/V/F same run) | `PASS: ...` + `EXIT:0` - `e2e-hosted-50039848264.log` |
 | SELFTEST inverted | `FAIL: SELFTEST: the east face shows its facade (facade_east=true), so the check is alive (selftest, must fail)` + `EXIT:1` - `e2e-hosted-selftest-50039848264.log` |
-| package x2 (`cargo horizon-mod build` twice, `cmp`) | **byte-identical**, **128,945 B**, no `Cargo.lock` packed, version inside `0.2.16` |
-| check / fits | exit 0 / `7ec3f5b  made for` (local signed channel) - `sdk-check.log`, `sdk-fits-local.log` |
-| package sha256 | `875d5462d048a31c55d5d7f08c013a7958833179391d6252cea09171ff1a559b` (both builds; deployed at `ports/enderio/enderio.hmod`) - `sdk-sha256.txt` |
+| package x2 (hosted workflow: `cargo horizon-mod build` twice, `cmp`, check, fits; artifact `hmod-package-50057677942` deployed by `gh-slice.sh mirror`) | **byte-identical** (`BUILD_CMP=identical`), **128,945 B**, version inside `0.2.16`, no `Cargo.lock` packed - `package-manifest.txt`, `package-deployed.txt` |
+| check / fits | `CHECK_EXIT=0` / `7ec3f5b  made for` - `sdk-check.log`, `sdk-fits-local.log` |
+| package sha256 | `875d5462d048a31c55d5d7f08c013a7958833179391d6252cea09171ff1a559b` (both builds and the deployed file; identical to the earlier local build too) - `package-manifest.txt` |
 
 ### In game at this pin (run 50039848264, leg AA)
 
@@ -2706,8 +2709,8 @@ conduit and the facade return; the bare conduit's break returns no facade
 (the no-facade control). `SELFTEST=1` inverts the facade-state assertion
 after every earlier leg and exits 1 naming it.
 
-Visual: headless (the run exported no `e2e-shots` artifact and the harness captured no frames; the assertions are parsed states and counts, no visual claim)
-CI: backend=github (ROUTE_DECISION backend=github kind=full); single backend: no other backend tried
+Visual: screenshots read-open 5 frame(s), sha256 fd4213ea..., e3ed58d5..., 8535cced..., d4906b86..., 81d9d989..., verdict recorded, PNGs deleted
+CI: backend=sengi (ROUTE_DECISION backend=sengi kind=full runner_label=sengi-basic-4-ubuntu-2404); single backend: no other backend tried
 
 ### Coverage at this pin
 
@@ -2761,3 +2764,201 @@ and right-click a conduit face and assert `/enderio info` reads the cycled
 per-side configuration. The plate-hiding while held is per-player and needs a
 renderer (`block_entity_submit`), so it stays a recorded gap unless the
 block-state route can express it. After it: the bundle and waterlogging.
+
+## Yeta Wrench (0.2.17, 2026-12-17)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 3's next family: the **Yeta Wrench** -
+the tool that acts on a conduit face's connection and hides facades while
+held. This slice carries the wrench item, saves a per-face "cut" mask the
+wrench toggles (the drawn state, the network and the four conduit kinds'
+ports all obey it), and stops a hidden facade item from dropping when the
+block is broken with a `hide_facades` item held. Package **0.2.17** (was
+0.2.16). Gate log with every verdict:
+`../_shared/evidence/enderio/wrench-0.2.17/gate.log`.
+
+Merge state measured at gate (2026-12-17): `main` entry head **0.2.12**, PR
+**#2655** (`Update enderio 0.2.16`, branch `submit/enderio-0.2.13`) **open**
+(`mergedAt` null) - so **0.2.17 is unused** on main and in the open PR. No PR
+action in this slice.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone in
+`/tmp/opencode/enderio-upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| The wrench is an item with one `onItemUseFirst`: it cycles the side config of a block exposing the `SIDE_CONFIG` capability on the clicked face (machines), `stacksTo(1)` | `YetaWrenchItem.java` |
+| On a conduit bundle the wrench is a `Wrenchable`: sneak removes the hit conduit; a hit connection is set to `ConnectionStatus.DISABLED` (both bundles); an unconnected face is force-connected; otherwise the click passes | `ConduitBundleBlockEntity.onWrenched`; `WrenchableBlockHandler`; `ConnectionStatus` ("should not automatically reconnect without Yeta Wrench") |
+| `DISABLED` is not connected: the face leaves the network and its ports until the wrench forces it back (`tryConnectTo(..., true)`, only where there is something to connect) | `ConduitBundleBlockEntity.tryConnectTo`, `isConnected`, `getConnectionStatus` |
+| Facades are hidden while either hand holds a `#enderio:hide_facades` item - the tag holds the Yeta Wrench and the conduit bundle item | `FacadeUtil.areFacadesVisible`; the jar's `hide_facades` tag |
+| A break with facades visible drops the facade and keeps the conduit; with them hidden the hit conduit is removed instead | `ConduitBundleBlock.onDestroyedByPlayer` |
+
+### The change
+
+- `src/runtime.rs`: `YETA_WRENCH`, `CONDUIT_ITEM`, `hides_facades(item_id)`,
+  `drop_hidden(item_id, hide_facades)`, `WrenchAction` (`Disable`/`Enable`/
+  `Pass`), `wrench_action(config, face, connected)`, `visible_connections(bits,
+  disabled)`, and `ConduitConfig::{connection_disabled, with_connection_disabled,
+  disabled_connections}` saved through `Saved.disabled` (a bit mask, absent = 0).
+- `src/support.rs`: the `disabled` key in the block entity compound; every drawn
+  bit (the tick's `show_connections`, the item/redstone/energy/fluid endpoint
+  ports) and the network walk apply the mask; `ConduitClick::use_item_on`
+  runs `apply_wrench` first (a connected face is cut, a cut face is restored
+  only where a neighbour would reconnect, anything else passes), the conduit
+  screen does not open while the wrench is held; `filter_hidden_facade_drops`
+  (the `loot_drops` hook) removes the facade item from a conduit break's drops
+  while a `hide_facades` item is held; `/enderio info` appends
+  `; disabled <faces>` when any face is cut.
+- Content: the `enderio:yeta_wrench` item (the jar's texture and model,
+  definition `max_stack_size 1`, lang, creative tab) and the
+  `c:tools/wrench` item tag. No recipe this slice (see deviations).
+
+### Recorded deviations
+
+- **One conduit per block.** Upstream's wrench removes one conduit from a
+  bundle and leaves a facade-only bundle standing; here the block *is* the
+  conduit, so the sneak-remove action is not ported and a hidden facade is
+  lost with the block instead of staying in it. The bundle is the later family.
+- **A cut is one-sided.** Upstream writes `DISABLED` on both bundles of a
+  conduit-to-conduit link; this port cuts only the clicked conduit's face (the
+  mask is its block entity's).
+- **No recipe.** The jar's `yeta_wrench` recipe needs
+  `c:dusts/grains_of_infinity` (`enderio:grains_of_infinity`), an item this
+  port does not carry; carrying it would be dead data (the parity rule), so
+  the wrench is given by the harness until that item is ported.
+- **The plate hiding itself is a renderer concern.** The per-player "facades
+  invisible while held" look needs `block_entity_submit` and a facade
+  renderer; this slice proves the break rule it also drives
+  (`hide_facades`). The `hide_facades` tag itself is not carried: the rule is
+  `hides_facades` in the runtime, tested.
+- The wrench's machine side-config cycle (`SIDE_CONFIG` capability) has no
+  machine to act on yet (gap 5).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.16 section: **81 passed** at `7ec3f5b`. RED
+first, hosted (run **50083303872**, `unit.log` EXIT:101): **80 passed; 7
+failed** - `the_wrench_cycles_a_faces_connection`,
+`a_disabled_face_is_not_drawn_as_connected`,
+`the_disabled_faces_round_trip_through_the_saved_config`,
+`the_wrench_and_the_conduit_hide_facades`, `a_hidden_facade_is_not_dropped`
+and support `the_disabled_faces_round_trip_through_the_saved_compound`
+(`not yet implemented: ...`) plus the probe readout test, whose lines now go
+through the disabled read (`the_probe_reads_back_the_same_eight_lines_as_info`).
+The first red push (run 50081473103) did not compile: `LevelRef` has no
+`state_block` (fixed to `host.block_state_string`) and a moved `config` in a
+test (fixed with `clone`).
+
+Green: run **50084770378** had **86 passed; 1 failed** - the slice's own
+damaged-mask assertion was wrong (`u8::try_from(-1)` fails, so the mask reads
+0, the same default `self_feed` uses); the test was corrected to assert 0 and
+a past-six mask 0b11_1111. The first full green was run **50087399161**
+(`conclusion=success`, package 0.2.16 inside, before the manifest bump). Final
+acceptance run **50092443486** `conclusion=success` on the bumped manifest:
+ladder **87 passed, 0 failed** (`unit.log` `EXIT:0`), `fmt`/`clippy`
+`EXIT:0`, package x2 + check/fits, e2e `PASS: ...` + `EXIT:0`, inverted
+SELFTEST `EXIT:1`.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
+(GitHub Actions primary, under the 20-job cap at dispatch; the final run
+routed `ROUTE_DECISION backend=groundbox kind=full
+runner_label=groundbox-4vcpu-ubuntu-2404` as the queue filled). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` carried the exact slice
+bytes. Final run **50092443486** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **87 passed**, 0 failed |
+| native-build | `EXIT:0` |
+| e2e default (control + A-AB + Y/Z/X/V/F same run) | `PASS: ...` + `EXIT:0` |
+| SELFTEST inverted | `FAIL: SELFTEST: the east face shows its facade (facade_east=true), so the check is alive (selftest, must fail)` + `EXIT:1` |
+| package x2 (hosted workflow) | **byte-identical** (`BUILD_CMP=identical`), **134,285 B**, version inside `0.2.17` |
+| check / fits | `CHECK_EXIT=0` / `7ec3f5b  made for` |
+| package sha256 | `9f990339a3b633768feae57c2f02e5dd8bdd16e5f10f6225191300f9af251e62` (both builds and the deployed file) |
+
+### In game at this pin (run 50087399161 - the same code bytes; the final
+run 50092443486 ran the same harness green, `EXIT:0`, but exported no frames - leg AB)
+
+```
+== AB: the Yeta Wrench cuts a connection, re-enables it, and hides a facade from the break ==
+  before the wrench: target 5 stone
+  wrench click reply: {"changed":true,"state":"enderio:conduit[...east=false...west=true]"}
+  state after the wrench: enderio:conduit[down=false,east=false,...,west=true]
+  Conduit: links west; disabled east
+  screen after the wrench click: {"buttons":[],"screen":"playing"}
+  with east cut: target 5 stone (want 5), source 5
+  after the second wrench: target 10 stone (want 10)
+  control break reply (facade held): {"block":"minecraft:air","drops":{"enderio:conduit":1,"enderio:conduit_facade":1}}
+  wrench break reply (facade hidden): {"block":"minecraft:air","drops":{"enderio:conduit":1},"items_left_on_ground":1}
+PASS: ... EXIT:0
+```
+
+The click reply is the parsed `ctl interact` JSON: the east face goes `false`
+(the chest beside it is untouched, `west=true` stays), and `/enderio info`
+reads `Conduit: links west; disabled east`. With the face cut, a second 5 stone
+stays in the source (parsed `ctl container` counts: target 5, source 5), and
+the second click reconnects it: target 10. The control break (facade item
+held, not in `hide_facades`) returns the facade and the conduit; the wrench
+break returns the conduit only. `SELFTEST=1` inverts AA's facade assertion
+first and exits 1.
+
+Visual: screenshots read-open 4 frame(s), sha256 2eb0ffeb..., 05cbd0c6..., e3f7f09a..., 3fba3871..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **wrench cuts a connected face, saved, drawn, out of the network** (this slice) | **tested** | AB: `interact 31 100 -6 east` from on top of the chest; state `east=false`; info `; disabled east`; a second 5 stone did not move |
+| **second wrench click restores it** | **tested** | AB: state `east=true` after, target 5 -> 10 |
+| **the screen does not open under the wrench** | **tested** | AB: `screen: playing` after the click |
+| **a hidden facade item is not returned by the break** | **tested** | AB: wrench held -> drops `{conduit:1}`; control (facade held) -> `{conduit:1, facade:1}` |
+| unit rules | **tested** | `the_wrench_cycles_a_faces_connection`, `a_disabled_face_is_not_drawn_as_connected`, `the_disabled_faces_round_trip_through_the_saved_config`, `the_wrench_and_the_conduit_hide_facades`, `a_hidden_facade_is_not_dropped`, support `the_disabled_faces_round_trip_through_the_saved_compound` |
+| sneak-remove a conduit / keep a facade-only bundle | **not ported** | one conduit per block (deviation); the bundle is a later family |
+| the per-player plate hiding | **not ported** | needs a facade renderer (`block_entity_submit`) |
+| the wrench recipe | **not ported** | needs `enderio:grains_of_infinity`, not carried |
+| wrench on machines (side-config cycle) | **not ported** | no machine yet (gap 5) |
+| bundle, waterlogging; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the disable/force cycle, the
+one-sided write to both bundles and the hide_facades break rule are upstream's
+own behaviour; the one-sided cut and the lost hidden facade are recorded
+deviations of this port's shape, not defect fixes.
+
+### Changelog (0.2.17)
+
+> **0.2.17 - the Yeta Wrench.** The carried wrench cuts a conduit face's
+> connection (saved in the block entity, drawn off, out of the network and
+> every conduit kind's ports) and a second click restores it where a neighbour
+> reconnects. While a `hide_facades` item (the wrench or the conduit item) is
+> held, a broken conduit no longer returns its facade item - upstream hides
+> the facade then. `/enderio info` names the cut faces. No recipe yet (needs
+> `enderio:grains_of_infinity`); the per-player plate hiding needs a renderer
+> and stays a gap. Package: **134,214 B**, sha256
+> `9f990339a3b633768feae57c2f02e5dd8bdd16e5f10f6225191300f9af251e62`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+Gap 3's next family: the **bundle** (several conduit types in one block) is
+the largest remaining shape, but the **waterlogging** item on the same gap
+line is the cheapest expressible one - the conduit block is not waterloggable
+(recorded since slice 1). The exact gap line: "3. the bundle (several types in
+one block), facades, the Yeta Wrench, waterlogging (the Conduit Probe is ported
+since 0.2.12)". Why it fits the tier: one `waterlogged` block-state property
+plus the fluid state plumbing the pin already exposes (`state_fluid_state`,
+`fluid_state`), content and block-state work with no new capability. In-game
+assertion: place a conduit into water and assert `ctl block` shows
+`waterlogged=true` (and the pin's `state_fluid_state` is water), then break it
+and assert the water returns; a dry placement is the control (`waterlogged=false`).
+After it: the bundle.
