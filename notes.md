@@ -2967,3 +2967,196 @@ assertion: place a conduit into water and assert `ctl block` shows
 `waterlogged=true` (and the pin's `state_fluid_state` is water), then break it
 and assert the water returns; a dry placement is the control (`waterlogged=false`).
 After it: the bundle.
+
+## Waterlogging (0.2.18, 2026-12-17)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 3's next family: **waterlogging** - the
+conduit block has not been waterloggable since slice 1. This slice makes the
+four conduit blocks waterloggable: a placement into water starts waterlogged,
+the state carries the water, and a removal leaves the water back. Package
+**0.2.18** (was 0.2.17). Gate log with every verdict:
+`../_shared/evidence/enderio/waterlogging-0.2.18/gate.log`.
+
+Merge state measured at gate (2026-12-17): registry `main` entry head
+**0.2.12**, PR **#2655** (`Update enderio 0.2.17`, branch
+`submit/enderio-0.2.13` in `AdLf0208/horizon-mods`) **open** (`mergedAt`
+null) - so **0.2.18 is unused** on main and in the open PR. No PR action in
+this slice.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone in
+`/tmp/opencode/enderio-upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| The conduit bundle block is a `SimpleWaterloggedBlock` with one `WATERLOGGED` boolean property, default false | `ConduitBundleBlock.java:72,74,78` |
+| Placement sets it from the position's fluid: `getFluidState(clickedPos).getType() == Fluids.WATER` (the water source; flowing water does not match) | same file, `:203-205` |
+| The property is declared in the state definition; `getFluidState` answers the water source when true | same file, `:209-210,228-229` |
+| A shape update on a waterlogged state schedules the water tick, so the water behaves as water | same file, `:214-224` |
+| On break, `onDestroyedByPlayer(..., FluidState fluid)` hands vanilla's removal the fluid, which writes `fluid.createLegacyBlock()`: the water returns | same file, `:272,306` |
+| The jar has no waterlogging gametest (grep: none); the contract is vanilla's | - |
+
+### The change
+
+- `src/runtime.rs`: `WATERLOGGED` (the property name), `PlacementFluid`
+  (`WaterSource` / `FlowingWater` / `Other`) with `of(is_water, source)` and
+  `waterlogs()` (upstream reads `Fluids.WATER`, the source), `waterlogged_value`
+  and `holds_water(Option<&str>)` (the removed state's property).
+- `src/support.rs`: the `Waterlogged` `BlockPart`: `state_for_placement` reads
+  the water identity from the vanilla water block's fluid and answers the
+  conduit state with `waterlogged` true only for a water source; `remove_block`
+  answers `minecraft:water` when the removed state is waterlogged (vanilla's
+  `Level.removeBlock` would otherwise leave the template-derived empty fluid).
+- `src/lib.rs`: the part attached to the four conduit blocks.
+- Content: `waterlogged` boolean property on `enderio:conduit`,
+  `enderio:redstone_conduit`, `enderio:energy_conduit` and
+  `enderio:fluid_conduit`; no model change (multipart ignores it).
+- `tools/e2e.sh`: leg AC (dry control, setblock probe, real placement into
+  water, the two breaks) and its SELFTEST inversion, which now runs first.
+
+### Recorded deviations
+
+- **A content-declared `waterlogged` property is not in the engine's per-state
+  fluid facts.** Measured in run 50129131608: `setblock
+  enderio:conduit[waterlogged=true]` reads back true and stays true, but its
+  break left **air** and `state_fluid_state` answered the empty fluid, because
+  the engine's state facts come from the block template's exported fluid row
+  (`horizon-world/src/level/data.rs`), while the declared-property handling is
+  only the shape/skylight `has_fluid` (`horizon-client/src/mod_content.rs`).
+  The port therefore answers the water itself in the `remove_block` hook and
+  reads the placement fluid's identity from the vanilla water block. Issue
+  shape: "a content-declared waterlogged property should reach
+  `BlockState.getFluidState`".
+- **`SimpleWaterloggedBlock`'s interface is not derivable from a content
+  declaration**: a bucket cannot pick the conduit's water up and
+  `canPlaceLiquid` is not implemented for it. Not ported.
+- The waterlogged look/attenuation comes from the engine's declared-property
+  handling (`has_fluid`), not from extra port code.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.17 section: **87 passed** at `7ec3f5b`. RED
+first, hosted (run **50121117504**, `unit.log` EXIT:101): **11 errors** -
+`E0425 cannot find value WATERLOGGED / waterlogged_value` and `E0433 cannot
+find type PlacementFluid` - the two waterlogging tests written against the
+missing surface. A second RED for the removal rule (run **50134000060**,
+EXIT:101, `cannot find function holds_water`; its e2e job was skipped by
+`needs: ladder`).
+
+Green attempts, all kept in their run dirs: run **50114585603** failed at `fmt`
+(two import wrap lines; formatted by hand to rustfmt's own output); run
+**50122793925** ladder green but the e2e failed at AC (`waterlogged=false`
+after a real placement - the state-for-placement hook could not name water
+from a waterlogged state); run **50129131608** ladder green (package
+136,780 B sha `d8543961…`) and its diagnostic AC proved the property persists
+and the break still left air, which located the facts gap above. Final
+acceptance run **50135396482** `conclusion=success`: ladder **90 passed, 0
+failed**, package `BUILD_CMP=identical`, e2e `PASS` + `EXIT:0`, inverted
+SELFTEST `EXIT:1`.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=groundbox kind=full
+runner_label=groundbox-2vcpu-ubuntu-2404` (pipeline order 1 GitHub Actions,
+2 Cloudflare Builds, 3 Sengi, 4 Groundbox, 5 BuildPulse, 6 CircleCI; GitHub at
+its 20-job cap, Cloudflare ineligible for slice kinds, Sengi at capacity, so
+Groundbox fourth; no other backend tried by this agent). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` carried the exact slice
+bytes. Final run **50135396482** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **90 passed**, 0 failed |
+| native-build | `EXIT:0` |
+| e2e default (control + A-AC + Y/Z/X/V/F same run) | `PASS: ...` + `EXIT:0` |
+| SELFTEST inverted | `FAIL: SELFTEST: the conduit placed into water is waterlogged, so the check is alive (selftest, must fail)` + `EXIT:1` |
+| package x2 (hosted workflow) | **`BUILD_CMP=identical`**, **137,540 B**, 99 entries, version inside `0.2.18`, no `Cargo.lock` packed |
+| check / fits | `CHECK_EXIT=0` / `7ec3f5b  made for` (`FITS_EXIT=0`) |
+| package sha256 | `0121da682657cc0cfca756c5e3f1f561acbe34241f321dbe16e70db90c7cc5a0` (both builds and the deployed file) |
+
+### In game at this pin (run 50135396482, leg AC)
+
+```
+== AC: a conduit placed into water is waterlogged; breaking it gives the water back ==
+  dry placement: enderio:conduit[...waterlogged=false...]
+  broken dry conduit leaves: minecraft:air
+  water before the probes: minecraft:water[level=0]
+  setblock waterlogged state: enderio:conduit[...waterlogged=true...]
+  setblock state after 4 ticks: enderio:conduit[...waterlogged=true...]
+  broken setblock waterlogged conduit leaves: minecraft:water
+  place reply: {"block":{"block":"enderio:conduit",...,"state":"...waterlogged=false..."},"block_before":"minecraft:water[level=0]","changed":true,"inventory_change":{"enderio:conduit":-1},"ok":true,"screen":"playing"}
+  state right after placement: enderio:conduit[...waterlogged=true...]
+  placement into water: enderio:conduit[...waterlogged=true...]
+  broken waterlogged conduit leaves: minecraft:water
+```
+
+Every reading is parsed `ctl block`: the dry control shows `waterlogged=false`
+and leaves air; a real placement into the water source reads
+`waterlogged=true` and its break leaves `minecraft:water` (the state's fluid is
+the water the pin derives from the property - proved by the removal, which
+writes the fluid's block). The `place` reply's nested state is the client's
+prediction (the hook is server-only), so the authoritative state is the
+`ctl block` line after it. `SELFTEST=1` inverts the waterlogged assertion first
+and the run exits 1 naming it.
+
+Visual: screenshots read-open 4 frame(s), sha256 a6b61b55..., 68df0e01..., 3b62596e..., 18017883..., verdict recorded, PNGs deleted
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **waterlogged property on the four conduit blocks, dry control** (this slice) | **tested** | AC: dry placement `waterlogged=false`, break leaves air |
+| **placement into water sets waterlogged=true** (this slice) | **tested** | AC: `ctl place` into a water source reads `waterlogged=true` |
+| **removal of a waterlogged conduit leaves the water** (this slice) | **tested** | AC: setblock probe and the placed conduit both leave `minecraft:water` on break |
+| unit rules | **tested** | `a_water_source_waterlogs_a_placed_conduit_and_flowing_water_does_not`, `the_waterlogged_property_value_follows_the_placement_fluid`, `a_waterlogged_state_holds_water_until_it_is_removed` |
+| bucket pickup / bucket place into the conduit's water | **not ported** | the `SimpleWaterloggedBlock` interface is not derivable from a content declaration (deviation) |
+| waterlogged attenuation / look | **tested by the engine** | declared-property handling (no port code) |
+| bundle; machines, mobs/armour/items, alloy system | **not ported** | gaps 3-7 remainder, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the source-only placement rule, the
+water tick on shape updates and the water left by a removal are upstream's own
+`SimpleWaterloggedBlock` contract, ported as written. The facts gap is the
+engine's, recorded as a deviation above, not an upstream defect fix.
+
+### Changelog (0.2.18)
+
+> **0.2.18 - waterlogging.** Every conduit block is waterloggable, as
+> upstream's bundle block is: a conduit placed into water reads
+> `waterlogged=true`, the state carries the water, and breaking it leaves the
+> water back. A dry placement is the control (`waterlogged=false`). Measured
+> platform gap: a content-declared waterlogged property is not in the engine's
+> per-state fluid facts, so the port answers the water in the removal hook and
+> reads the placement fluid from the vanilla water block; a bucket cannot pick
+> the conduit's water up (the `SimpleWaterloggedBlock` interface is not
+> declarable). Package: **137,540 B**, 99 entries, sha256
+> `0121da682657cc0cfca756c5e3f1f561acbe34241f321dbe16e70db90c7cc5a0`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+Gap 3's remaining family is the **bundle** (several conduit types in one
+block): the largest remaining shape, and the last item of the gap line "3. the
+bundle (several types in one block), facades, the Yeta Wrench, waterlogging (the
+Conduit Probe is ported since 0.2.12)" - facades (0.2.16), the Yeta Wrench
+(0.2.17) and waterlogging (0.2.18) are done. Why it fits the tier: the block
+entity already holds per-kind state; a bundle needs several conduit entries per
+block entity, per-type ports and the shared click/screen, a `machines`-tier
+block-entity reshape under the same `deep` row. In-game assertion: one block
+holding an item conduit and a fluid conduit moves items between two chests and
+fluid between two tanks at the same time, with `ctl block` showing both kinds'
+faces and `/enderio info` reading both entries; breaking it with the wrench
+removes one kind and leaves the other standing (upstream's bundle break), with
+an inverted SELFTEST. It needs a new block entity data shape (a list of
+conduits per position) and a careful save migration from the single-conduit
+compound - the pin's block entity has no such surface today, so the first task
+is the upstream gate on `ConduitBundleBlockEntity`'s conduit list and the
+`addConduit`/`removeConduit` paths.
