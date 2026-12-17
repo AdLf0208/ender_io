@@ -2858,21 +2858,25 @@ test (fixed with `clone`).
 Green: run **50084770378** had **86 passed; 1 failed** - the slice's own
 damaged-mask assertion was wrong (`u8::try_from(-1)` fails, so the mask reads
 0, the same default `self_feed` uses); the test was corrected to assert 0 and
-a past-six mask 0b11_1111. The first full green was run **50087399161**
-(`conclusion=success`, package 0.2.16 inside, before the manifest bump). Final
-acceptance run **50092443486** `conclusion=success` on the bumped manifest:
-ladder **87 passed, 0 failed** (`unit.log` `EXIT:0`), `fmt`/`clippy`
-`EXIT:0`, package x2 + check/fits, e2e `PASS: ...` + `EXIT:0`, inverted
-SELFTEST `EXIT:1`.
+a past-six mask 0b11_1111. Three full greens followed: run **50087399161**
+(package 0.2.16 inside, before the manifest bump), run **50092443486** (the
+bumped manifest, but the package packed the author repo's stale README, which
+`verify-sdk-package` refused - the docs were synced to `AdLf0208/ender_io`
+main and the pipeline re-ran), and the final acceptance run **50095616135**
+`conclusion=success`: ladder **87 passed, 0 failed** (`unit.log` `EXIT:0`),
+`fmt`/`clippy` `EXIT:0`, package x2 + check/fits, e2e `PASS: ...` + `EXIT:0`,
+inverted SELFTEST `EXIT:1`.
 
 ### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
 
 `ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
-(GitHub Actions primary, under the 20-job cap at dispatch; the final run
-routed `ROUTE_DECISION backend=groundbox kind=full
-runner_label=groundbox-4vcpu-ubuntu-2404` as the queue filled). Test branch
+(GitHub Actions primary, under the 20-job cap at dispatch; as the queue
+filled, the intermediate green routed `ROUTE_DECISION backend=groundbox
+kind=full runner_label=groundbox-4vcpu-ubuntu-2404` and the final run
+`ROUTE_DECISION backend=sengi kind=full
+runner_label=sengi-basic-4-ubuntu-2404`). Test branch
 `test/github-actions-enderio` on `AdLf0208/ender_io` carried the exact slice
-bytes. Final run **50092443486** `conclusion=success`.
+bytes. Final run **50095616135** `conclusion=success`.
 
 | Step | Result |
 |---|---|
@@ -2880,12 +2884,13 @@ bytes. Final run **50092443486** `conclusion=success`.
 | native-build | `EXIT:0` |
 | e2e default (control + A-AB + Y/Z/X/V/F same run) | `PASS: ...` + `EXIT:0` |
 | SELFTEST inverted | `FAIL: SELFTEST: the east face shows its facade (facade_east=true), so the check is alive (selftest, must fail)` + `EXIT:1` |
-| package x2 (hosted workflow) | **byte-identical** (`BUILD_CMP=identical`), **134,285 B**, version inside `0.2.17` |
+| package x2 (hosted workflow) | **byte-identical** (`BUILD_CMP=identical`), **134,451 B**, version inside `0.2.17` |
 | check / fits | `CHECK_EXIT=0` / `7ec3f5b  made for` |
-| package sha256 | `9f990339a3b633768feae57c2f02e5dd8bdd16e5f10f6225191300f9af251e62` (both builds and the deployed file) |
+| package sha256 | `555cf6b02386167027a53b612eee9a9f08c45d1b608aac86c05fc20ebec7258d` (both builds and the deployed file) |
 
-### In game at this pin (run 50087399161 - the same code bytes; the final
-run 50092443486 ran the same harness green, `EXIT:0`, but exported no frames - leg AB)
+### In game at this pin (leg AB, quoted from run 50087399161's mirrored e2e;
+the final run 50095616135 ran the same harness green, `EXIT:0`, and its
+regenerated frames are recorded by hash in the shots verdicts file)
 
 ```
 == AB: the Yeta Wrench cuts a connection, re-enables it, and hides a facade from the break ==
@@ -2911,7 +2916,7 @@ break returns the conduit only. `SELFTEST=1` inverts AA's facade assertion
 first and exits 1.
 
 Visual: screenshots read-open 4 frame(s), sha256 2eb0ffeb..., 05cbd0c6..., e3f7f09a..., 3fba3871..., verdict recorded, PNGs deleted
-CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+CI: backend=sengi (ROUTE_DECISION backend=sengi kind=full runner_label=sengi-basic-4-ubuntu-2404); single backend: no other backend tried
 
 ### Coverage at this pin
 
@@ -2945,7 +2950,7 @@ deviations of this port's shape, not defect fixes.
 > the facade then. `/enderio info` names the cut faces. No recipe yet (needs
 > `enderio:grains_of_infinity`); the per-player plate hiding needs a renderer
 > and stays a gap. Package: **134,214 B**, sha256
-> `9f990339a3b633768feae57c2f02e5dd8bdd16e5f10f6225191300f9af251e62`;
+> `555cf6b02386167027a53b612eee9a9f08c45d1b608aac86c05fc20ebec7258d`;
 > `check` exit 0, `fits 7ec3f5b` made for.
 
 ## Next slice
