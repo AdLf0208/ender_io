@@ -1,4 +1,4 @@
-# Content inventory - enderio 0.2.16
+# Content inventory - enderio 0.2.17
 
 Everything the package carries in `assets/` and `data/`, with where it came
 from. The carried bytes are upstream's (Unlicense/CC0); the declarations are
@@ -15,12 +15,13 @@ this port's.
 | `enderio:basic_capacitor_bank` | full block, own block entity type with a 500,000 FE buffer | port declaration, upstream bank texture |
 | `enderio:fluid_tank` | full block, own block entity type with one 16,000 mB tank | port declaration, upstream tank texture (the upstream facing model is simplified to a cube) |
 
-## Items (`data/enderio/horizon/item/`, 4 + the block items)
+## Items (`data/enderio/horizon/item/`, 5 + the block items)
 
 `enderio:conduit_binder`, `enderio:conduit_binder_composite`,
-`enderio:conduit_probe`, `enderio:conduit_facade` (each a `minecraft:stick`
-template with carried texture), plus the six block items. All in the
-`enderio` creative tab.
+`enderio:conduit_probe`, `enderio:conduit_facade` and `enderio:yeta_wrench`
+(each a `minecraft:stick` template with carried texture; the wrench is
+`max_stack_size 1` as upstream's `stacksTo(1)`), plus the six block items. All
+in the `enderio` creative tab.
 
 ## Recipes (`data/enderio/recipe/`, 10)
 
