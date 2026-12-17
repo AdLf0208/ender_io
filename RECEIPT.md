@@ -4,8 +4,8 @@
 |---|---|
 | version | `0.2.17` |
 | file | `enderio.hmod` |
-| bytes | 134,285 |
-| sha256 | `9f990339a3b633768feae57c2f02e5dd8bdd16e5f10f6225191300f9af251e62` |
+| bytes | 134,451 |
+| sha256 | `555cf6b02386167027a53b612eee9a9f08c45d1b608aac86c05fc20ebec7258d` |
 | source | this tag - the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` |
@@ -17,5 +17,5 @@ Two `cargo horizon-mod build` runs produced byte-identical archives
 (`cmp` clean); `cargo horizon-mod check enderio.hmod` exits 0 with this
 digest; `cargo horizon-mod fits enderio.hmod --build 7ec3f5b` prints
 `7ec3f5b  made for`. The hosted slice run that proved the same source in game
-is recorded in `notes.md` (run 50092443486: ladder 87 passed, e2e PASS +
+is recorded in `notes.md` (run 50095616135: ladder 87 passed, e2e PASS +
 `EXIT:0`, inverted SELFTEST `EXIT:1`).
