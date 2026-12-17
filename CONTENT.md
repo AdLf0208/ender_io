@@ -1,4 +1,4 @@
-# Content inventory - enderio 0.2.17
+# Content inventory - enderio 0.2.18
 
 Everything the package carries in `assets/` and `data/`, with where it came
 from. The carried bytes are upstream's (Unlicense/CC0); the declarations are
@@ -8,7 +8,7 @@ this port's.
 
 | id | shape | source |
 |---|---|---|
-| `enderio:conduit` | conduit bundle, six connection + six facade boolean properties, 0.40625-0.59375 core | port declaration, upstream texture/aim models |
+| `enderio:conduit` | conduit bundle, six connection + six facade + `waterlogged` boolean properties, 0.40625-0.59375 core | port declaration, upstream texture/aim models |
 | `enderio:redstone_conduit` | same conduit shape, same block entity type | port declaration, upstream redstone texture |
 | `enderio:energy_conduit` | same conduit shape, same block entity type | port declaration, upstream energy texture |
 | `enderio:fluid_conduit` | same conduit shape, same block entity type | port declaration, upstream fluid texture |

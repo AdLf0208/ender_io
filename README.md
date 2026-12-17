@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.17**.
+campaign of slices. Current package: **0.2.18**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -60,6 +60,10 @@ content is carried from the exact ATM10 jar - provenance in
   the conduit item) is held a broken conduit returns no facade item. The
   per-player plate hiding needs a renderer and is not ported; no recipe yet
   (it needs `enderio:grains_of_infinity`).
+- **Waterlogging** (0.2.18): every conduit block is waterloggable as
+  upstream's bundle block is - a conduit placed into water reads
+  `waterlogged=true`, its state holds the water, and breaking it leaves the
+  water back. A dry placement is `waterlogged=false`.
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
@@ -100,9 +104,9 @@ enderio.hmod          the deliverable
 
 ## What it does not do yet
 
-The bundle, the Yeta Wrench, waterlogging; machines, the creative power
-source, the mobs, armour and items, and the alloy system.
-Each is a later slice - the full list is in [notes.md](notes.md).
+The bundle; machines, the creative power source, the mobs, armour and items,
+and the alloy system. Each is a later slice - the full list is in
+[notes.md](notes.md).
 
 ## Building
 
