@@ -3276,17 +3276,19 @@ failed at the first AD click (a tank stood in the click's ray - the rig is now
 built after the click); run **50207648228** was ladder-green and its AD leg
 proved the add, both moves, the union state and the removal, but its info
 absence check read the stale chat buffer and failed. Green: run **50208733135**
-(the acceptance run below).
+(98 passed, e2e PASS, SELFTEST EXIT:1), and the final acceptance run
+**50213919271** below after the author-repo README was synced (the packaged
+README comes from the author repo's main, not this tree).
 
 ### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
 
-`ROUTE_DECISION backend=groundbox kind=full run=50208733135
-runner_label=groundbox-2vcpu-ubuntu-2404` (`ROUTE_RATIONALE=groundbox fourth
-(pipeline order: 1 GitHub Actions, 2 Cloudflare Builds, 3 Sengi, 4 Groundbox,
-5 CircleCI; active 32 >= limit 20; Cloudflare ineligible; Sengi at capacity
-53/8; Groundbox 22/4 - lower utilization ratio)`). Test branch
-`test/github-actions-enderio` on `AdLf0208/ender_io` @ `7a6fad67` carried the
-exact slice bytes; run **50208733135** `conclusion=success`.
+`ROUTE_DECISION backend=groundbox kind=full run=50213919271
+runner_label=groundbox-2vcpu-ubuntu-2404` (queue rationale:
+`ROUTE_RATIONALE=groundbox fourth (pipeline order: 1 GitHub Actions, 2
+Cloudflare Builds, 3 Sengi, 4 Groundbox, 5 CircleCI; ...)`). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` carried the exact slice
+bytes; the final acceptance run **50213919271** `conclusion=success` (the
+earlier same-code run 50208733135 was also green).
 
 | Step | Result |
 |---|---|
@@ -3294,11 +3296,11 @@ exact slice bytes; run **50208733135** `conclusion=success`.
 | native-build (released launcher 0.2.110, direct) | `EXIT:0` |
 | e2e default (control + W, AD, AC, AA, AB, Y, Z, X, V, F same run) | `PASS: ...` + `EXIT:0` |
 | SELFTEST inverted | `FAIL: SELFTEST: the bundle moved 5 items and 2000 mB, so the check is alive (selftest, must fail)` + `EXIT:1` |
-| package x2 (hosted workflow) | **byte-identical** (`BUILD_CMP=identical`), **143,321 B**, 99 files, version inside `0.2.19`, no `Cargo.lock` packed |
+| package x2 (hosted workflow) | **byte-identical** (`BUILD_CMP=identical`), **143,641 B**, 99 files, version inside `0.2.19`, no `Cargo.lock` packed |
 | check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) |
-| package sha256 | `498f6d498935b197b6c155e9430eee7b0d1580c69954eb1747d39cec8cc56528` (both builds and the deployed file) |
+| package sha256 | `3ef7e86d3ec5d2f4cd72ce26e1186bcff4d7a5881e29e66e6c3accef04e9a533` (both builds and the deployed file) |
 
-### In game at this pin (run 50208733135, leg AD)
+### In game at this pin (run 50213919271, leg AD; the same leg was green in 50208733135)
 
 ```
 == AD: a bundle holds an item and a fluid conduit; each moves its own resource ==
@@ -3325,7 +3327,7 @@ removed conduit no longer moves). `SELFTEST=1` inverts the bundle assertion
 first and exits 1 naming it. Each would fail if the bundle storage, the per-kind
 config, the per-kind ports or the removal were dropped.
 
-Visual: screenshots read-open 5 frame(s), sha256 ecbfe2102c18481b5bfd1e3fe7e9c7199b0864f10f60af67fee7a0a23cc76465 13e789d36ff9180c4dc2d7653140360328a4831d4a782977aa082a562663f38c 221749a5ee31d74afe4369fad80213e5d7c9482e43b301b2da18b42b90efe6ed 02d624c51c2da0fe9c8b65b6df51e1f67bcee4a049a1cd3ab3279cfe8c8636bb 293a97e1c325eb8c19dcfb78f49f1ad4187c1d1badd7e6fc28b102115d07c74c, verdict recorded, PNGs deleted
+Visual: screenshots read-open 5 frame(s), sha256 c67dece3ccf1dfe5a2c281f6b56e161cdff5b00cc7f97a9ae2608949e6d0df60 bffb3d5f1b2b90c6f526f374635b23cc24b343452458617e0ec083a4e401b7c5 65d28cb3fb8c436d8e46321803a5e300d2914c296ea072ea39fc7a1fbcc6a05d d2c8bbdf4f4fe9746ccdf1b4212dd8f000ede9e0f64c3d07b192ae7f63efd676 7b59fed23d5b9e951973454fd7f56778a191f9405b2bee24ab71fb2c1d52279b, verdict recorded, PNGs deleted
 CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
 
 ### Coverage at this pin
@@ -3367,8 +3369,8 @@ port, not defect fixes).
 > hands its item back (a recorded deviation: upstream removes the conduit whose
 > collision shape was hit). Proven in game: one block moved 5 stone and 2,000 mB
 > in the same run with all four faces drawn, then kept moving items after the
-> fluid conduit was wrenched out. Package: **143,321 B**, 99 files, sha256
-> `498f6d498935b197b6c155e9430eee7b0d1580c69954eb1747d39cec8cc56528`;
+> fluid conduit was wrenched out. Package: **143,641 B**, 99 files, sha256
+> `3ef7e86d3ec5d2f4cd72ce26e1186bcff4d7a5881e29e66e6c3accef04e9a533`;
 > `check` exit 0, `fits 7ec3f5b` made for.
 
 ## Next slice

@@ -4,8 +4,8 @@
 |---|---|
 | version | `0.2.19` |
 | file | `enderio.hmod` |
-| bytes | 143,321 |
-| sha256 | `498f6d498935b197b6c155e9430eee7b0d1580c69954eb1747d39cec8cc56528` |
+| bytes | 143,641 |
+| sha256 | `3ef7e86d3ec5d2f4cd72ce26e1186bcff4d7a5881e29e66e6c3accef04e9a533` |
 | source | this tag - the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` |
@@ -14,8 +14,8 @@
 ## Verification of these exact bytes
 
 The hosted workflow built the package twice (`BUILD_CMP=identical`, both
-builds sha256 `498f6d49…`); `cargo horizon-mod check enderio.hmod` exits 0
+builds sha256 `3ef7e86d…`); `cargo horizon-mod check enderio.hmod` exits 0
 with this digest; `cargo horizon-mod fits enderio.hmod --build 7ec3f5b`
 prints `7ec3f5b  made for`. The hosted slice run that proved the same source
-in game is recorded in `notes.md` (run 50208733135: ladder 98 passed, e2e
+in game is recorded in `notes.md` (run 50213919271: ladder 98 passed, e2e
 PASS + `EXIT:0`, inverted SELFTEST `EXIT:1` naming the bundle assertion).
