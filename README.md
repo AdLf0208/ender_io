@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.18**.
+campaign of slices. Current package: **0.2.19**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -64,6 +64,15 @@ content is carried from the exact ATM10 jar - provenance in
   upstream's bundle block is - a conduit placed into water reads
   `waterlogged=true`, its state holds the water, and breaking it leaves the
   water back. A dry placement is `waterlogged=false`.
+- **The bundle** (0.2.19): one conduit block holds several conduit kinds at
+  once (up to four, one per type) - click another conduit kind's item on it to
+  add it, one item consumed outside creative. Each kind keeps its own
+  per-side configuration and ports; the drawn faces are the union of the
+  kinds' connections. The extras save in the block entity's `Conduits` list
+  beside the host's legacy keys, so a pre-bundle world reads as one conduit
+  (the save migration). A sneak-wrench removes the newest conduit and hands
+  its item back. `/enderio config <pos> <kind> ...` addresses one kind and
+  `/enderio info` prints a named group per kind.
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
@@ -104,21 +113,18 @@ enderio.hmod          the deliverable
 
 ## What it does not do yet
 
-The bundle; machines, the creative power source, the mobs, armour and items,
-and the alloy system. Each is a later slice - the full list is in
+Machines, the creative power source, the mobs, armour and items, and the alloy
+system. Each is a later slice - the full list is in
 [notes.md](notes.md).
 
 ## Building
 
-```sh
-cargo test --offline                    # the rules and the glue's codecs
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check                      # not --all: that checks the fetched SDK
-cargo horizon-mod build                # -> target/horizon-mod/enderio.hmod
-cargo horizon-mod check enderio.hmod
-cargo horizon-mod fits enderio.hmod --build 7ec3f5b
-```
-
-`.horizon/sdk/` is fetched per clone and never packed; `Cargo.lock` must not be
-packed either (it changes the artifact). The full slice pipeline (ladder, native
-build and in-game e2e) runs hosted through `ports/tools/gh-slice.sh`.
+The slice pipeline is hosted (GitHub Actions primary) through
+`ports/tools/gh-slice.sh` on the author repo's `test/github-actions-enderio`
+branch: the workflow runs the ladder (fmt, clippy, tests), builds the package
+twice (byte-identical), runs `cargo horizon-mod check`/`fits` and the in-game
+e2e (default + inverted SELFTEST), and uploads the delivered `.hmod`;
+`gh-slice.sh mirror` deploys it here. No local cargo/build/test/e2e runs on the
+dev host (the runtime guard refuses them). `.horizon/sdk/` is fetched per
+clone and never packed; `Cargo.lock` must not be packed either (it changes the
+artifact).

@@ -1,4 +1,4 @@
-# Content inventory - enderio 0.2.18
+# Content inventory - enderio 0.2.19
 
 Everything the package carries in `assets/` and `data/`, with where it came
 from. The carried bytes are upstream's (Unlicense/CC0); the declarations are

@@ -3160,3 +3160,229 @@ conduits per position) and a careful save migration from the single-conduit
 compound - the pin's block entity has no such surface today, so the first task
 is the upstream gate on `ConduitBundleBlockEntity`'s conduit list and the
 `addConduit`/`removeConduit` paths.
+
+## The bundle (0.2.19, 2026-12-18)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 3's last family: the **bundle** - several
+conduit kinds in one block, each with its own per-side configuration and ports,
+on a save format that migrates a pre-bundle world. Package **0.2.19** (was
+0.2.18). Gate log with every verdict:
+`../_shared/evidence/enderio/bundle-0.2.19/gate.log`.
+
+Merge state measured at gate (2026-12-17): `main` entry head **0.2.17**, **no
+open enderio PR** (`gh pr list --search enderio --state open` -> `[]`) - so
+**0.2.19 is unused** on main and in any open PR (0.2.18 is this port's own
+delivered bytes). No PR action in this slice.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone in
+`/tmp/opencode/enderio-upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| One saved conduit list: `private List<Holder<Conduit<?, ?>>> conduits` | `ConduitBundleBlockEntity.java:105` |
+| At most 9 conduits per bundle | `:96` (`MAX_CONDUITS = 9`) |
+| Saved under `Conduits` (ListTag) beside a `Connections` list; loaded in order | `:130`, `:1365`, `:1416-1435` |
+| A conduit item clicked on a bundle adds it: blocked when full, already present or incompatible; inserted sorted by `ConduitSorter` | `ConduitBundleBlock.java:373-388,391-424`; `addConduit:541-620` |
+| `removeConduit` drops the removed conduit's item and removes it from the list | `:656-700` |
+| Sneak-wrench removes the **hit** conduit (per-conduit collision shape); an emptied bundle becomes the fluid's legacy block | `onWrenched:324-349` |
+| Per-conduit connection configs saved per conduit index | `:1370-1400` (`Connections`), `:1437-1460` |
+
+### The change
+
+- `src/runtime.rs`: `ConduitKind::name`/`named` (short or `enderio:`-prefixed
+  ids); `ConduitEntry { kind, config }`; `MAX_BUNDLE_CONDUITS` (4 - one per type
+  here, upstream's cap is 9 conduits); `bundle_kinds` (host first, each kind
+  once), `bundle_holds`, `entry_config`, `with_entry` (replace or append),
+  `without_entry`, `wrench_removal` (the newest conduit, never the last),
+  `bundle_connections` (the union drawn state: every face any conduit connects,
+  minus that conduit's own disabled faces). `ConduitKind` derives `Ord` for the
+  per-kind dedupe sets.
+- `src/support.rs`: the block entity's `Conduits` list
+  (`BUNDLE_KEY`, upstream's key name) of compounds, each with its `kind` and the
+  same per-side keys the host saves at the top level; `read_bundle_for` /
+  `write_bundle` (the save migration: no list = the one host conduit, and the
+  host's legacy keys are rewritten on every save so older readers still find it);
+  `bundle_at`, `config_in_bundle`, `holds_kind`,
+  `update_bundle_config`; every port path is per kind - `neighbour` continues a
+  network only through bundles holding the same kind, `network_of`,
+  `endpoints`, `tick_network`, `redstone_network_tick`,
+  `energy_endpoints`/`energy_network_tick`,
+  `fluid_endpoints`/`fluid_network_tick` and the `ENERGY` proxy
+  (`ConduitEnergy::insert`) read `config_in_bundle(pos, kind)`; the level tick
+  dedupes networks by `(kind, pos)` and writes the union drawn state
+  (`refresh_drawn`); the conduit item clicked on another conduit kind adds it
+  (`apply_conduit_add`, one item consumed outside creative); the sneak-wrench
+  removal is the wrench **item's** own `on_item_use_first`
+  (`YetaWrenchPart` - the block part's `use_item_on` does not run for a sneak
+  click, measured in run 50202938070/50207648228), handing the removed item
+  back to a survival player; the bundle-wide face cut writes every entry's mask.
+- Commands: `/enderio config <x> <y> <z> <kind> <side> <option> <value>` (a
+  second usage; the kind-less form still addresses the host), `/enderio info`
+  names each kind's group (`Conduit item:`/`Conduit fluid:` + its eight lines)
+  when a bundle holds more than one, and a single conduit's output stays
+  byte-identical.
+
+### Recorded deviations
+
+- **Newest-first removal, not the hit conduit.** Upstream selects the conduit
+  by its per-conduit collision shape; the pin has one shape per block. The
+  sneak-wrench removes the newest added conduit, and the host block never goes
+  (an emptied bundle is impossible here).
+- **The item goes to the inventory, not the ground.** Upstream `dropItem`s the
+  removed conduit; this port calls `give_stack` (a survival removal hands it
+  back, proved by the AD leg's count), because the pin's drop path is not what
+  the e2e can read deterministically.
+- **A cut is bundle-wide.** One drawn state serves every conduit, so the wrench
+  writes the disabled face into every entry's mask (upstream cuts the hit
+  conduit only).
+- **One facade store.** Facades stay on the host entry (upstream keeps one
+  facade for the whole bundle anyway).
+- **Adding a kind keeps the block.** Upstream keeps one bundle block; this port
+  has one block per type, so the first-placed block is the host and the added
+  kinds live in its block entity. The block's own model/texture stays the
+  host's; the union arms draw through it.
+- **Redstone signal parts are per block.** `RedstoneSignalPart` is attached to
+  `enderio:redstone_conduit`; a redstone conduit added to a bundle hosted by
+  another block does not answer redstone queries (recorded gap; the AD proof is
+  item + fluid).
+- **A bundle break returns the host's conduit item only.** The extras are lost
+  with the block (upstream drops each conduit); not fixed in this slice.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.18 section: **90 passed** at `7ec3f5b`. RED
+first, hosted (run **50161925362**, `unit.log` `EXIT:101`): **48 errors** -
+`E0422 cannot find struct, variant or union type ConduitEntry`, `E0425 cannot
+find value BUNDLE_KEY / function with_entry / bundle_kinds / entry_config /
+bundle_holds / without_entry / wrench_removal / bundle_connections`, `E0599 no
+variant ... named` / `no method named name ... ConduitKind` - the eight new
+runtime/support tests written against the missing surface
+(`../_shared/evidence/enderio/bundle-0.2.19/sdk-test-red.log`).
+
+Failed attempts, all kept: run **50165621447** died at `fmt` (six diffs, applied
+verbatim); run **50170753299** did not compile (`E0599` `player_give_stack` ->
+the `PlayerRef::give_stack` extension, `E0277` `ConduitKind: Ord` -> derived,
+`BTreeSet extend`); run **50205374908** died at `fmt` (one diff); run
+**50207022704** did not compile (`E0603` `YETA_WRENCH` is private -> imported
+from `runtime` in `lib.rs`); run **50192173567** was ladder-green but its e2e
+failed at the first AD click (a tank stood in the click's ray - the rig is now
+built after the click); run **50207648228** was ladder-green and its AD leg
+proved the add, both moves, the union state and the removal, but its info
+absence check read the stale chat buffer and failed. Green: run **50208733135**
+(the acceptance run below).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=groundbox kind=full run=50208733135
+runner_label=groundbox-2vcpu-ubuntu-2404` (`ROUTE_RATIONALE=groundbox fourth
+(pipeline order: 1 GitHub Actions, 2 Cloudflare Builds, 3 Sengi, 4 Groundbox,
+5 CircleCI; active 32 >= limit 20; Cloudflare ineligible; Sengi at capacity
+53/8; Groundbox 22/4 - lower utilization ratio)`). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @ `7a6fad67` carried the
+exact slice bytes; run **50208733135** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **98 passed**, 0 failed |
+| native-build (released launcher 0.2.110, direct) | `EXIT:0` |
+| e2e default (control + W, AD, AC, AA, AB, Y, Z, X, V, F same run) | `PASS: ...` + `EXIT:0` |
+| SELFTEST inverted | `FAIL: SELFTEST: the bundle moved 5 items and 2000 mB, so the check is alive (selftest, must fail)` + `EXIT:1` |
+| package x2 (hosted workflow) | **byte-identical** (`BUILD_CMP=identical`), **143,321 B**, 99 files, version inside `0.2.19`, no `Cargo.lock` packed |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) |
+| package sha256 | `498f6d498935b197b6c155e9430eee7b0d1580c69954eb1747d39cec8cc56528` (both builds and the deployed file) |
+
+### In game at this pin (run 50208733135, leg AD)
+
+```
+== AD: a bundle holds an item and a fluid conduit; each moves its own resource ==
+  before the add: enderio:conduit[down=false,east=false,...,waterlogged=false,west=false]
+  add click reply: {... "inventory_change":{"enderio:fluid_conduit":-1},"ok":true,"screen":"playing"}
+  fluid conduit items 1 -> 0
+Conduit item:
+Conduit fluid:
+  item target: 5 stone, fluid target: 2000 mB
+  bundle state: enderio:conduit[down=false,east=true,...,north=true,south=true,...,west=true]
+  sneak-wrench reply: {... "inventory_change":{"enderio:fluid_conduit":1},"ok":true,...}
+  fluid conduit items handed back: 0 -> 1
+  after the wrench: item target 10 stone, fluid target 0 mB
+```
+
+Every reading is parsed: the click replies are `ctl interact` JSON, the target
+counts are `ctl container` sums, the tank amount is the `/enderio fluid` chat
+line, and the state is `ctl block`. The add click consumed exactly one fluid
+conduit item and the bundle then moved **5 stone and 2000 mB in the same run**,
+with all four faces drawn (item west/east, fluid north/south - the union). The
+sneak-wrench removed the fluid entry (its item came back: 0 -> 1), the item
+conduit moved another 5 stone (target 10) and the fluid tank stayed at 0 (the
+removed conduit no longer moves). `SELFTEST=1` inverts the bundle assertion
+first and exits 1 naming it. Each would fail if the bundle storage, the per-kind
+config, the per-kind ports or the removal were dropped.
+
+Visual: screenshots read-open 5 frame(s), sha256 ecbfe2102c18481b5bfd1e3fe7e9c7199b0864f10f60af67fee7a0a23cc76465 13e789d36ff9180c4dc2d7653140360328a4831d4a782977aa082a562663f38c 221749a5ee31d74afe4369fad80213e5d7c9482e43b301b2da18b42b90efe6ed 02d624c51c2da0fe9c8b65b6df51e1f67bcee4a049a1cd3ab3279cfe8c8636bb 293a97e1c325eb8c19dcfb78f49f1ad4187c1d1badd7e6fc28b102115d07c74c, verdict recorded, PNGs deleted
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **bundle storage: several conduit kinds in one block entity, host first** (this slice) | **tested** | AD: add click consumed one item; info read both groups; unit `a_bundle_keeps_its_host_first_and_each_kind_once`, support `the_bundle_list_round_trips_two_kinds` |
+| **save migration: a pre-bundle compound reads as the one host conduit** | **tested** | support `a_legacy_compound_reads_as_the_one_host_conduit`; every earlier leg (A-AC) re-ran green in the same run on migrated compounds |
+| **per-kind config and ports: item and fluid move in one block at the same time** | **tested** | AD: item target 5 stone, fluid target 2000 mB in the same run; `/enderio config <pos> <kind> ...` read back by info |
+| **union drawn state (both kinds' faces)** | **tested** | AD: `ctl block` shows east, north, south and west true |
+| **sneak-wrench removes one kind, the other stands** | **tested** | AD: fluid entry gone from info, item conduit moved another 5, fluid stayed 0, the item handed back 0 -> 1; unit `the_wrench_removes_the_newest_conduit_and_never_the_last`, `removing_a_conduit_keeps_the_others_in_order` |
+| **drawn union rule** | **tested** | unit `the_drawn_state_is_the_union_of_the_bundles_conduits` |
+| a saved entry with an unknown or repeated kind | **tested** | support `a_saved_bundle_entry_with_an_unknown_or_repeated_kind_is_skipped` |
+| per-conduit hit selection / per-conduit collision shapes | **not ported** | the pin has one block shape; newest-first removal is the deviation |
+| a bundle with a redstone kind hosted by another block (signal parts per block) | **blocked(redstone_part_per_block)** | recorded gap above |
+| a bundle break returning every conduit item | **not ported** | only the host's item drops; recorded deviation |
+| bundle screen widgets (per-kind tabs) | **not ported** | the screen shows the host entry; commands stand in |
+| machines, mobs/armour/items, alloy system | **not ported** | gaps 5-7, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the conduit list, the add rules, the
+per-conduit configs and the sneak-removal are upstream's own behaviour and are
+ported as written where the pin can express them (the per-conduit hit, the
+ground drop and the redstone part are recorded deviations of the one-block-shape
+port, not defect fixes).
+
+### Changelog (0.2.19)
+
+> **0.2.19 - the bundle.** One conduit block now holds several conduit kinds at
+> once (up to four, one per type): clicking another kind's conduit item on it
+> adds that kind, one item consumed outside creative. Every kind keeps its own
+> per-side configuration and ports, and the block's drawn faces are the union
+> of the kinds' connections. The extra kinds save in the block entity's
+> `Conduits` list beside the host's legacy keys, so a world saved before this
+> version reads as one conduit and keeps working (the save migration).
+> `/enderio config <pos> <kind> ...` addresses one kind, `/enderio info` prints
+> a named group per kind, and a sneak-wrench removes the newest conduit and
+> hands its item back (a recorded deviation: upstream removes the conduit whose
+> collision shape was hit). Proven in game: one block moved 5 stone and 2,000 mB
+> in the same run with all four faces drawn, then kept moving items after the
+> fluid conduit was wrenched out. Package: **143,321 B**, 99 files, sha256
+> `498f6d498935b197b6c155e9430eee7b0d1580c69954eb1747d39cec8cc56528`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+Gap 5's first family: the **alloy smelter** - the first Ender IO machine, which
+also begins the alloy system (gap 7) the conduit recipes wait on. The exact gap
+line: "5. every **machine** (alloy smelter, sag mill, Stirling generator, soul
+binder, obelisks, …) with its menu and screen". Why it fits the tier: a machine
+block entity with an input/output inventory, an energy buffer and a recipe
+type is exactly the `machines` shape under this `deep` row, and the pin ships
+the block-entity container, menu and energy surfaces the capacitor bank and the
+conduit already use here. In-game assertion: place the alloy smelter, put two
+inputs in it through `ctl container`, give it FE with `/enderio energy`, tick it
+to completion, and assert `ctl container` reads the alloy output id and count
+while the inputs were consumed; a second run with no energy keeps the inputs,
+with an inverted SELFTEST. After it: the alloy system's ingots and the conduit
+recipe, then the SAG mill.
