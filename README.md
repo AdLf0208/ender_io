@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.19**.
+campaign of slices. Current package: **0.2.20**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -73,6 +73,13 @@ content is carried from the exact ATM10 jar - provenance in
   (the save migration). A sneak-wrench removes the newest conduit and hands
   its item back. `/enderio config <pos> <kind> ...` addresses one kind and
   `/enderio info` prints a named group per kind.
+- **The alloy smelter** (`enderio:alloy_smelter`, 0.2.20): the first machine.
+  Three input slots and an output, a 64,000 FE buffer that only takes energy,
+  and the `enderio:alloy_smelting` recipe type over the carried data files. It
+  crafts while it has FE (20 FE per tick, the recipe's stated total) and holds
+  its inputs when it has none. Its menu and screen are not ported yet; the
+  inputs are fed and the buffer read with `ctl container` and
+  `/enderio energy`.
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
@@ -113,8 +120,9 @@ enderio.hmod          the deliverable
 
 ## What it does not do yet
 
-Machines, the creative power source, the mobs, armour and items, and the alloy
-system. Each is a later slice - the full list is in
+The machines' menus and screens (the alloy smelter crafts without one), the
+other machines, the creative power source, the mobs, armour and items, and the
+alloy system. Each is a later slice - the full list is in
 [notes.md](notes.md).
 
 ## Building
