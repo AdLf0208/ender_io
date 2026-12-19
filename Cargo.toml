@@ -8,10 +8,10 @@
 #
 # Cargo's name and version are not the mod's identity: horizon-mod.toml is.
 name = "enderio"
-version = "0.2.6"
+version = "0.2.25"
 edition = "2024"
 license = "Unlicense"
-description = "Ender IO for Horizon, slice 1: the item conduit, its item transfer and its per-side redstone control"
+description = "Ender IO for Horizon: the item, redstone, energy and fluid conduits, the conduit screen and probe, the basic capacitor bank and the alloy smelter"
 publish = false
 
 [dependencies]

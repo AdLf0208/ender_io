@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "key": {
+    "B": "enderio:conduit_binder",
+    "C": "#c:ingots/conductive_alloy",
+    "I": "#c:ingots/pulsating_alloy"
+  },
+  "pattern": [
+    "BBB",
+    "CIC",
+    "BBB"
+  ],
+  "result": {
+    "components": {
+      "enderio:conduit": "enderio:item"
+    },
+    "count": 8,
+    "id": "enderio:conduit"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "key": {
+    "B": "enderio:conduit_binder",
+    "C": "#c:ingots/conductive_alloy",
+    "G": "#c:glass_blocks/clear"
+  },
+  "pattern": [
+    "BBB",
+    "CGC",
+    "BBB"
+  ],
+  "result": {
+    "count": 8,
+    "id": "enderio:fluid_conduit"
+  }
+}

@@ -515,6 +515,59 @@ jobs:
             kill $XVFB_PID || true
             exit $code
       - run:
+          name: Require screenshots for in-game e2e (default leg)
+          command: |
+            set -eu
+            set -a; . ./.e2e-env; set +a
+            mkdir -p "$PWD/logs"
+            gate_log="$PWD/logs/screenshot-gate.log"
+            set +e
+            # Owner ruling 2026-12-19: an in-game e2e must capture screenshots in
+            # the same default leg; "e2e.sh has no ctl screenshot call" is not an
+            # acceptable headless reason. Blocked/no-game harnesses skip cleanly.
+            python3 - <<'PYEOF'
+            import re, sys
+            from pathlib import Path
+            tools = Path("tools")
+            files = []
+            if (tools / "e2e.sh").is_file():
+                files.append(tools / "e2e.sh")
+            if tools.is_dir():
+                for p in sorted(tools.rglob("*")):
+                    if (p.is_file() and p.suffix in (".sh", ".bash", ".py")
+                            and "e2e" in p.name.lower() and p not in files):
+                        files.append(p)
+            ctl = re.compile(r"(?i)(?:\bhorizon-ctl\b|\bCTL\b)")
+            launch = re.compile(r"(?i)(?:\blaunch\b|--headless|--offscreen)")
+            for p in files:
+                try:
+                    text = p.read_text(errors="replace")
+                except OSError:
+                    continue
+                if p.suffix != ".py":
+                    text = "\n".join(l for l in text.splitlines()
+                                     if l.strip() and not l.lstrip().startswith("#"))
+                if ctl.search(text) and launch.search(text):
+                    sys.exit(0)
+            sys.exit(3)
+            PYEOF
+            in_game=$?
+            set -e
+            if [ "$in_game" -eq 3 ]; then
+              echo "screenshot gate: tools/e2e.sh launches no in-game phase; no frames required" | tee -a "$gate_log"
+              exit 0
+            fi
+            if [ "$in_game" -ne 0 ]; then
+              echo "::error::screenshot gate: harness scan failed (exit $in_game)" | tee -a "$gate_log"
+              exit 1
+            fi
+            shots=$( { find e2e-shots ports/_shared/evidence "$E2E_ROOT/scratch" -type f -name '*.png' 2>/dev/null || true; } | wc -l | tr -d ' ')
+            if [ "$shots" -eq 0 ]; then
+              echo "::error::in-game e2e PASSED but captured 0 PNGs: add ctl screenshot \"\$SHOT_DIR/<name>.png\" in the same default e2e leg (owner ruling 2026-12-19); 'the harness has no screenshot call' is not an acceptable headless reason" | tee -a "$gate_log"
+              exit 1
+            fi
+            echo "screenshot gate: $shots PNG frame(s) captured in the default e2e leg" | tee -a "$gate_log"
+      - run:
           name: Inverted SELFTEST leg (must fail)
           command: |
             set -eu

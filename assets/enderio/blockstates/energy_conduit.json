@@ -1,0 +1,17 @@
+{
+  "multipart": [
+    { "apply": { "model": "enderio:block/energy_conduit_core" } },
+    { "when": { "down": "true", "facade_down": "false" }, "apply": { "model": "enderio:block/energy_conduit_arm" } },
+    { "when": { "up": "true", "facade_up": "false" }, "apply": { "model": "enderio:block/energy_conduit_arm", "x": 180 } },
+    { "when": { "north": "true", "facade_north": "false" }, "apply": { "model": "enderio:block/energy_conduit_arm", "x": 90 } },
+    { "when": { "south": "true", "facade_south": "false" }, "apply": { "model": "enderio:block/energy_conduit_arm", "x": 270 } },
+    { "when": { "east": "true", "facade_east": "false" }, "apply": { "model": "enderio:block/energy_conduit_arm", "z": 90 } },
+    { "when": { "west": "true", "facade_west": "false" }, "apply": { "model": "enderio:block/energy_conduit_arm", "z": 270 } },
+    { "when": { "facade_down": "true" }, "apply": { "model": "enderio:block/conduit_facade_plate" } },
+    { "when": { "facade_up": "true" }, "apply": { "model": "enderio:block/conduit_facade_plate", "x": 180 } },
+    { "when": { "facade_north": "true" }, "apply": { "model": "enderio:block/conduit_facade_plate", "x": 90 } },
+    { "when": { "facade_south": "true" }, "apply": { "model": "enderio:block/conduit_facade_plate", "x": 270 } },
+    { "when": { "facade_west": "true" }, "apply": { "model": "enderio:block/conduit_facade_plate", "z": 270 } },
+    { "when": { "facade_east": "true" }, "apply": { "model": "enderio:block/conduit_facade_plate", "z": 90 } }
+  ]
+}

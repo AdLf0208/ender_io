@@ -1,0 +1,113 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:fluid_conduit"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:survives_explosion"
+      }
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:conduit_facade"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:block_state_property",
+        "block": "enderio:fluid_conduit",
+        "properties": {
+          "facade_down": "true"
+        }
+      }
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:conduit_facade"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:block_state_property",
+        "block": "enderio:fluid_conduit",
+        "properties": {
+          "facade_up": "true"
+        }
+      }
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:conduit_facade"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:block_state_property",
+        "block": "enderio:fluid_conduit",
+        "properties": {
+          "facade_north": "true"
+        }
+      }
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:conduit_facade"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:block_state_property",
+        "block": "enderio:fluid_conduit",
+        "properties": {
+          "facade_south": "true"
+        }
+      }
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:conduit_facade"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:block_state_property",
+        "block": "enderio:fluid_conduit",
+        "properties": {
+          "facade_west": "true"
+        }
+      }
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "enderio:conduit_facade"
+        }
+      ],
+      "condition": {
+        "type": "minecraft:block_state_property",
+        "block": "enderio:fluid_conduit",
+        "properties": {
+          "facade_east": "true"
+        }
+      }
+    }
+  ]
+}

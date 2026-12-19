@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.20**.
+campaign of slices. Current package: **0.2.25**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -77,9 +77,31 @@ content is carried from the exact ATM10 jar - provenance in
   Three input slots and an output, a 64,000 FE buffer that only takes energy,
   and the `enderio:alloy_smelting` recipe type over the carried data files. It
   crafts while it has FE (20 FE per tick, the recipe's stated total) and holds
-  its inputs when it has none. Its menu and screen are not ported yet; the
-  inputs are fed and the buffer read with `ctl container` and
-  `/enderio energy`.
+  its inputs when it has none. Its menu and screen (0.2.22) open on
+  right-click: the four machine slots and the player's inventory, with the
+  progress arrow drawn from the menu's data slots (progress and recipe total).
+  The capacitor slot, mode widget, energy bar and redstone picker are not
+  ported.
+- **The alloy ingots** (0.2.21): `conductive`, `pulsating`, `energetic`,
+  `vibrant`, `redstone`, `dark_steel`, `soularium` and `end_steel` ingot items
+  carried with their upstream textures, with the smeltable alloy recipes
+  (conductive, pulsating, redstone, energetic, vibrant and soularium) in the
+  same alloy smelter. The `c:ingots/*_alloy` tags now name these ingots
+  instead of the vanilla stand-ins, so the conduit tier recipes spend real
+  alloy.
+- **The SAG mill** (`enderio:sag_mill`, 0.2.23): the second machine - one
+  input slot and four outputs, the same 64,000 FE input-only buffer, and the
+  `enderio:sag_milling` recipe type over the carried data files (coal ->
+  powdered coal, stone -> cobblestone, both 2,400 FE). Guaranteed outputs always
+  drop; each further output rolls its chance from the level's random stream.
+  The carried dark steel alloy recipe smelts from the powdered coal it makes
+  (`c:dusts/coal`). Its menu and screen (0.2.24) open on right-click: the six
+  machine slots and the player's inventory, with the top-down progress bar
+  drawn from the menu's data slots (progress and recipe total). The grinding
+  ball (0.2.25) rides the menu's sixth machine slot: the eight Ender IO balls
+  (plus vanilla flint) scale the mill's FE cost, output passes and chances and
+  wear out by the FE they spend, exactly as the jar's data map declares. The
+  durability widget and the capacitor slot are not ported.
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
@@ -120,10 +142,11 @@ enderio.hmod          the deliverable
 
 ## What it does not do yet
 
-The machines' menus and screens (the alloy smelter crafts without one), the
-other machines, the creative power source, the mobs, armour and items, and the
-alloy system. Each is a later slice - the full list is in
-[notes.md](notes.md).
+The machines' menus and screens beyond the alloy smelter's and the SAG
+mill's, the other machines, the creative power source, the mobs, armour and
+items, and the rest of the alloy system (the end steel recipe needs dark steel
+and the ender dust chain). Each is a later slice - the full
+list is in [notes.md](notes.md).
 
 ## Building
 

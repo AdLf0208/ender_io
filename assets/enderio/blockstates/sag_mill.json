@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "enderio:block/sag_mill" },
+    "facing=south": { "model": "enderio:block/sag_mill", "y": 180 },
+    "facing=east": { "model": "enderio:block/sag_mill", "y": 90 },
+    "facing=west": { "model": "enderio:block/sag_mill", "y": 270 }
+  }
+}
