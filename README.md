@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.20**.
+campaign of slices. Current package: **0.2.37**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -77,9 +77,85 @@ content is carried from the exact ATM10 jar - provenance in
   Three input slots and an output, a 64,000 FE buffer that only takes energy,
   and the `enderio:alloy_smelting` recipe type over the carried data files. It
   crafts while it has FE (20 FE per tick, the recipe's stated total) and holds
-  its inputs when it has none. Its menu and screen are not ported yet; the
-  inputs are fed and the buffer read with `ctl container` and
-  `/enderio energy`.
+  its inputs when it has none. Its menu and screen (0.2.22) open on
+  right-click: the four machine slots and the player's inventory, with the
+  progress arrow drawn from the menu's data slots (progress and recipe total)
+  and the energy bar. The capacitor (0.2.28) rides the menu's fifth machine
+  slot and scales the FE per tick (`QuadraticScalable(ENERGY_USE)`). The mode
+  widget (0.2.31, the screen's (154, 61) button) cycles upstream's three
+  modes - `furnace` (vanilla smelting only), `all` (the default, both) and
+  `alloys` (alloy smelting only) - and saves the mode: vanilla smelting
+  recipes (1,500 FE each, up to three items per craft) run only while the
+  mode allows smelting, the alloy recipes only while it allows alloying. Its
+  redstone picker (0.2.32, the screen's (154, 43) button, just above the mode
+  widget) cycles the four upstream redstone modes and saves the mode: while
+  it blocks action the machine advances no craft (its progress is kept) and
+  takes none, exactly upstream's `canAcceptTask` (`hasEnergy()` and not
+  redstone-blocked).
+- **The alloy ingots** (0.2.21): `conductive`, `pulsating`, `energetic`,
+  `vibrant`, `redstone`, `dark_steel`, `soularium` and `end_steel` ingot items
+  carried with their upstream textures, with the smeltable alloy recipes
+  (conductive, pulsating, redstone, energetic, vibrant and soularium) in the
+  same alloy smelter. The `c:ingots/*_alloy` tags now name these ingots
+  instead of the vanilla stand-ins, so the conduit tier recipes spend real
+  alloy.
+- **The SAG mill** (`enderio:sag_mill`, 0.2.23): the second machine - one
+  input slot and four outputs, the same 64,000 FE input-only buffer, and the
+  `enderio:sag_milling` recipe type over the carried data files (coal ->
+  powdered coal, stone -> cobblestone, both 2,400 FE). Guaranteed outputs always
+  drop; each further output rolls its chance from the level's random stream.
+  The carried dark steel alloy recipe smelts from the powdered coal it makes
+  (`c:dusts/coal`). Its menu and screen (0.2.24) open on right-click: the six
+  machine slots and the player's inventory, with the top-down progress bar
+  drawn from the menu's data slots (progress and recipe total). The grinding
+  ball (0.2.25) rides the menu's sixth machine slot: the eight Ender IO balls
+  (plus vanilla flint) scale the mill's FE cost, output passes and chances and
+  wear out by the FE they spend, exactly as the jar's data map declares. The
+  capacitor (0.2.28) rides the menu's seventh machine slot and scales the FE
+  per tick like the smelter's, and the energy bar is drawn. The durability
+  widget (0.2.35) draws the loaded ball's remaining wear as a 4 x 16 bar at
+  (142, 39) beside its slot, filled top-down, and tooltips the ball and its
+  remaining percentage. Its `powered` state (0.2.33) is upstream's shared
+  `ProgressMachineBlock` read of `isActive()`: the front switches to the
+  active model while the mill has FE and a grind in progress, and goes dark
+  when the craft completes or the buffer or input is empty. Its redstone picker
+  (0.2.34, the screen's (154, 61) button) cycles the four upstream redstone
+  modes and saves the mode: while it blocks action the mill grinds nothing and
+  keeps its coal and FE. The activity indicator (0.2.36) draws the mill's
+  highest-priority machine state as a 16 x 16 icon at (153, 89) - active,
+  idle, error (no power / output full) or redstone-disabled - and tooltips
+  every state it reports, i.e. upstream's `ActivityWidget`. The IO config
+  overlay (0.2.37) opens from the (154, 43) button: one cell per face cycles
+  that side's upstream IO mode (`none`, `push`, `pull`, `both`, `disable`),
+  and the mill's item and energy handlers obey it - a `pull` face takes a
+  hopper's items and FE, a `push` face refuses both. The same overlay is on the
+  alloy smelter's (0.2.38, the (154, 25) button) and the Stirling generator's
+  ((154, 24)) screens, each with its own menu data slots and face-gated item and
+  energy handlers.
+- **The capacitors** (0.2.28): `enderio:basic_capacitor` (level 1),
+  `enderio:double_layer_capacitor` (2) and `enderio:octadic_capacitor` (3),
+  upstream's `CapacitorData.simple(base)` - every modifier reads the same
+  level. A machine's capacitor slot scales its energy capacity and use
+  quadratically; the Stirling generator's generation linearly and its fuel
+  efficiency in steps. The double-layer and octadic recipes are carried (the
+  basic one needs `c:dusts/grains_of_infinity`, not carried).
+- **The Stirling generator** (`enderio:stirling_generator`, 0.2.26): the third
+  machine - one fuel slot, a 64,000 FE buffer that only gives energy out, and a
+  tick that burns any furnace fuel for its furnace burn time scaled to 480 ticks
+  per coal (0.375 burn speed x 80 % efficiency), makes 40 FE per burning tick
+  and pushes the buffer into every adjacent energy handler, evenly. Its menu
+  and screen (0.2.27) open on right-click: the fuel slot and the player's
+  inventory, with the bottom-up burn widget drawn from the menu's data slots
+  (burn ticks left and the fuel's duration) and the energy bar. Its capacitor
+  (0.2.28, menu slot 301) scales the buffer (`64,000 x level^2`), the generation
+  (`40 x level`) and the fuel efficiency (`80 + 20 x level`), upstream's three
+  scalables. Its `powered` block state (0.2.29) follows the burn - set while a
+  fuel burns and cleared when it stops, as upstream's `ProgressMachineBlock`
+  does - and the front model switches to the animated active texture while it
+  is lit. Its redstone picker (0.2.30, the screen's top-right widget) cycles
+  the four upstream modes on a click and saves the mode: it gates the fuel
+  intake (a burn already going ignores it, as upstream's own comment says),
+  and `powered` is lit only while the mode allows action.
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.
@@ -120,10 +196,11 @@ enderio.hmod          the deliverable
 
 ## What it does not do yet
 
-The machines' menus and screens (the alloy smelter crafts without one), the
-other machines, the creative power source, the mobs, armour and items, and the
-alloy system. Each is a later slice - the full list is in
-[notes.md](notes.md).
+The machines' menus and screens beyond the alloy smelter's and the SAG
+mill's, the other machines, the creative power source, the mobs, armour and
+items, and the rest of the alloy system (the end steel recipe needs dark steel
+and the ender dust chain). Each is a later slice - the full
+list is in [notes.md](notes.md).
 
 ## Building
 
