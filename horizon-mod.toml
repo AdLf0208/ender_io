@@ -1,6 +1,6 @@
 id = "enderio"
 name = "Ender IO"
-version = "0.2.6"
+version = "0.2.42"
 description = """A port of Ender IO for Horizon: slice 1, the item conduit. A conduit joins another conduit or
 any block with an item container on the touching side, shows its six connections as the block's own
 state properties, keeps a per-side extract/insert configuration in its block entity, and moves up to
@@ -8,10 +8,94 @@ its tier's jar-data rate (32 items per 20 ticks for the basic item conduit, 64 p
 enhanced, 64 per 10 for the ender) from each extracting side into the network's inserting sides,
 and each side's extraction obeys its own redstone control (always active, active with or without
 a signal, or never active, the default), its own allow/deny item filter lists (set by the
-/enderio filter operator command until the conduit screen lands), and its own dye channel
-(default green, set by /enderio channel): items move only between sides sharing a channel.
-Priority, self-feed, the tier items and their recipes, the conduit screen, facades, the wrench
-and probe, the energy/fluid/redstone conduits and every machine are not ported yet."""
+/enderio filter operator command until the conduit screen lands), its own dye channel
+(default green, set by /enderio channel): items move only between sides sharing a channel,
+and its own priority (default 0, clamped -9999..9999, set by /enderio priority): inserting
+destinations are tried highest-priority first,
+and its own self-feed flag (default off, set by /enderio config ... selffeed):
+an extracting side may hand items back to the inventory it took them from,
+inserted before the real extract as upstream does, so a full source slot's
+returned items land in the next slot.
+Right-clicking a conduit opens its screen (0.2.10): a chest menu whose
+lime/gray dye slots flip insert, extract and self-feed per face and the
+round-robin toggle, writing the same saved configuration the commands set.
+A conduit item's tier rides its enderio:conduit component (0.2.11): the
+basic, energetic and vibrant recipes (and the binder chain) are carried,
+and a placed conduit saves its stack's tier. Right-clicking a conduit
+with the Conduit Probe (0.2.12) prints its whole readout in chat, the
+same eight lines /enderio info prints, and opens no screen. The redstone
+conduit (0.2.13) carries redstone power between its connected sides, per dye
+channel: an extract side reads its neighbour signal and every insert side on
+the same channel outputs it as a signal source, with the same per-side
+commands and screen. The energy conduit (0.2.14) moves FE between the energy
+handlers its connected sides reach: an extract side pulls up to 8000 FE per
+tick from its neighbour and hands it to the insert sides in priority order,
+and its ENERGY capability forwards what a neighbour pushes into an extract
+side (upstream's EnergyConduitStorage). The basic capacitor bank is the
+energy endpoint: a 500,000 FE buffer on every side, read and set by
+/enderio energy, with its screen not ported. The fluid conduit (0.2.15) moves
+fluids between the fluid handlers its connected sides reach (200 mB per tick,
+every 5 ticks), and the basic fluid tank is its endpoint. Facades (0.2.16) cover
+a conduit face with the carried Conduit Facade item, saved per face in the block
+entity and selected in the block state. The Yeta Wrench (0.2.17) cuts a
+conduit face's connection (saved, so it stays cut), restores it, and - held -
+hides facades from the break: the hidden facade item is not returned. The
+conduit blocks are waterloggable (0.2.18): a conduit placed into water is
+waterlogged, and breaking it gives the water back. The bundle (0.2.19) holds
+several conduit kinds in one block (up to four, one per type): each kind keeps
+its own per-side configuration and ports, the drawn faces are their union,
+the extras save in the block entity's Conduits list beside the host's legacy
+keys (a pre-bundle world reads as one conduit), a conduit kind is added by
+clicking its item on the block, and a sneak-wrench removes the newest one.
+The alloy smelter (0.2.20) is the first machine: three input slots and an
+output, a 64,000 FE buffer that only takes energy, and the alloy smelting
+recipe type reading the carried data files - it crafts while it has FE and
+holds its inputs without it. Its menu and screen (0.2.22) open on right-click:
+the five machine slots (three inputs, output, capacitor) and the player's
+inventory, with the progress arrow and the energy bar drawn from the menu's
+data slots. The other machines are not ported yet. The alloy ingots (0.2.21) are carried with
+their alloy smelting recipes (conductive, pulsating, redstone, energetic,
+vibrant and soularium): the c:ingots/*_alloy tags now name the port's own
+ingots, so the conduit tier recipes spend real alloy instead of stand-ins.
+The SAG mill (0.2.23) is the second machine: one input and four output slots,
+the same 64,000 FE buffer, and the sag_milling recipe type over the carried
+data files - it grinds a coal to powdered coal (2,400 FE) and a stone to
+cobblestone, rolling each output's chance from the level's random stream.
+Its menu and screen (0.2.24) open on right-click: the seven machine slots and
+the player's inventory, with the top-down progress bar and the energy bar
+drawn from the menu's data slots.
+Powdered coal is c:dusts/coal's member, so the carried dark steel alloy
+recipe smelts from it. The Stirling generator (0.2.26) burns furnace fuel into a
+64,000 FE output-only buffer and pushes it into the energy handlers beside it
+(40 FE per tick; one coal burns for 480 ticks). Its menu and screen (0.2.27)
+show the fuel slot, the capacitor slot and the bottom-up burn widget. The
+capacitor family (0.2.28) - basic, double-layer and octadic - scales a
+machine's energy capacity and use quadratically, and the Stirling generator's
+generation linearly and its fuel efficiency in steps. The Stirling generator's
+redstone picker (0.2.30) sets its four modes from the screen: the mode gates
+the fuel intake (a burn already going ignores it, as upstream), and the
+generator's powered state is active only while the control allows it. The alloy
+smelter's mode widget (0.2.31) cycles upstream's furnace/all/alloys modes: it
+decides whether the machine takes vanilla smelting recipes (1,500 FE each, up
+to three items per craft) or alloy smelting ones. The alloy smelter's redstone
+picker (0.2.32) sets its four modes from the screen: while the mode blocks
+action the machine advances no craft but keeps its progress, and the mode
+gates alloying and the folded-in vanilla smelting alike (upstream's
+canAcceptTask). The SAG mill's powered state (0.2.33) is upstream's shared
+ProgressMachineBlock: the block reads powered while it has FE and a grind in
+progress (the front switches to the active model), and goes dark when the
+craft completes or the buffer or input is empty. The SAG mill's redstone
+picker (0.2.34) sets its four modes from the screen: while the mode blocks
+action the mill grinds nothing and keeps its coal and FE. The SAG mill's
+grinding-ball widget (0.2.35) draws the loaded ball's remaining durability as
+a 4 x 16 bar beside its slot, filled top-down from the saved wear, and
+tooltips the ball and its remaining percentage. The SAG mill's activity
+indicator (0.2.36) draws its highest-priority machine state as a 16 x 16 icon
+at (153, 89) - active, idle, error or redstone-disabled - and tooltips every
+state the machine reports. The SAG mill's IO config overlay (0.2.37) opens
+from the (154, 43) button: its six face cells cycle each side's upstream IO
+mode (none, push, pull, both, disable) and the mill's item and energy handlers
+obey it - a pull face takes a hopper's items, a push face refuses them."""
 authors = [
     "CrazyPants", "tterrag", "HenryLoenwind", "MatthiasM", "CyanideX", "EpicSquid",
     "Rover656", "HypherionSA", "liliandev", "Ferri_Arnus", "dphaldes", "AdLf0208",
@@ -28,6 +112,6 @@ side = "both"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
-horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "ee172b7b26ebc080a62d0914363e5e3c4de68c84"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

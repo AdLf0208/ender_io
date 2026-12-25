@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "B": "minecraft:iron_bars",
+    "G": "#c:glass_blocks",
+    "I": "#c:ingots/iron"
+  },
+  "pattern": [
+    "IBI",
+    "BGB",
+    "IBI"
+  ],
+  "result": {
+    "count": 1,
+    "id": "enderio:fluid_tank"
+  }
+}

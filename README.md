@@ -2,7 +2,7 @@
 
 A native Horizon port of **Ender IO 8.2.12-beta** (`Team-EnderIO/EnderIO`,
 **CC0** in the jar's `mods.toml`, **Unlicense** text in the repository), a
-campaign of slices. Current package: **0.2.37**.
+campaign of slices. Current package: **0.2.39**.
 
 This is one flat SDK package (`api = "0.2"`): the code in `src/` and the carried
 content in `assets/` and `data/` travel in the same `.hmod`.
@@ -91,7 +91,11 @@ content is carried from the exact ATM10 jar - provenance in
   widget) cycles the four upstream redstone modes and saves the mode: while
   it blocks action the machine advances no craft (its progress is kept) and
   takes none, exactly upstream's `canAcceptTask` (`hasEnergy()` and not
-  redstone-blocked).
+  redstone-blocked). Its activity indicator (0.2.39) draws the smelter's
+  highest-priority machine state as a 16 x 16 icon at (153, 89) - active,
+  idle, error (no power / output full) or redstone-disabled - and tooltips
+  every state it reports, the same `ActivityWidget` the SAG mill's screen
+  carries, fed from the smelter's own menu data slot.
 - **The alloy ingots** (0.2.21): `conductive`, `pulsating`, `energetic`,
   `vibrant`, `redstone`, `dark_steel`, `soularium` and `end_steel` ingot items
   carried with their upstream textures, with the smeltable alloy recipes
@@ -155,7 +159,20 @@ content is carried from the exact ATM10 jar - provenance in
   is lit. Its redstone picker (0.2.30, the screen's top-right widget) cycles
   the four upstream modes on a click and saves the mode: it gates the fuel
   intake (a burn already going ignores it, as upstream's own comment says),
-  and `powered` is lit only while the mode allows action.
+  and `powered` is lit only while the mode allows action. Its activity
+  indicator (0.2.40) draws the generator's highest-priority machine state as
+  a 16 x 16 icon at (154, 64) - active while it burns, idle, error (energy
+  full) or redstone-disabled - and tooltips every state it reports.
+- **The soul binder and the soul vial** (0.2.41): the fourth machine -
+  `enderio:soul_binder` with a 128,000 FE input buffer, a soul slot, one
+  ingredient slot, two output slots and a capacitor, running the carried
+  `enderio:soul_binding` recipes (the vial's stored entity must match the
+  recipe's `entity_type`, the ingredient its input; 60 FE/t until the
+  recipe's FE is paid). Its menu and screen open on right-click (slot layout,
+  progress arrow and energy bar). The `enderio:soul_vial` stores one mob:
+  right-click a living mob to capture it, right-click a block to release it;
+  the stored entity is an `enderio:soul` component. The XP-juice requirement
+  and the shaped entity-storage crafting recipes are recorded gaps.
 - `/enderio info|config|tier|filter|channel|priority|energy|fluid` -
   operator-only diagnostics that read and write the same block-entity
   configuration the screen and probe use.

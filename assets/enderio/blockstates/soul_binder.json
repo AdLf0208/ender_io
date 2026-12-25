@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "enderio:block/soul_binder" },
+    "facing=south": { "model": "enderio:block/soul_binder", "y": 180 },
+    "facing=east": { "model": "enderio:block/soul_binder", "y": 90 },
+    "facing=west": { "model": "enderio:block/soul_binder", "y": 270 }
+  }
+}

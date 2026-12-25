@@ -101,10 +101,13 @@ Not implemented (planned slices, see `FINDINGS.md`):
    waterlogging (the Conduit Probe is ported since 0.2.12);
 4. **energy, fluid and redstone conduits**;
 5. every **machine** (alloy smelter, sag mill, Stirling generator, soul
-   binder, obelisks, …) with its menu and screen;
+   binder, obelisks, …) with its menu and screen - the **alloy smelter** is
+   ported since 0.2.20 (crafting tick, container, energy buffer; its menu and
+   screen are not ported yet);
 6. **mobs, armour and items** (ender armour/weapons, staffs, electromagnet,
    soul vials, enderios, broken spawner, XP vacuum);
-7. the **alloy system** and therefore the conduit recipe;
+7. the **alloy system** and therefore the conduit recipe - the smelter
+   (0.2.20) is its first piece; the alloy ingots and the recipe remain;
 8. a **block-entity renderer** for the arms (cosmetic; the model is static).
 
 Known limits of this slice: connection state is refreshed every level tick for
@@ -3388,3 +3391,4546 @@ to completion, and assert `ctl container` reads the alloy output id and count
 while the inputs were consumed; a second run with no energy keeps the inputs,
 with an inverted SELFTEST. After it: the alloy system's ingots and the conduit
 recipe, then the SAG mill.
+
+## The alloy smelter (0.2.20, 2026-12-19)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 5's first
+family: the **alloy smelter**, the first machine, which also begins the alloy
+system (gap 7) the conduit recipes wait on. Package **0.2.20** (was 0.2.19).
+Gate log with every verdict: `../_shared/evidence/enderio/alloy-0.2.20/gate.log`.
+
+Merge state measured at gate (2026-12-19): `main` entry head **0.2.17**, no
+open enderio PR (94 open PRs, none enderio) - 0.2.20 is unused on main and in
+any open PR. No PR action in this slice.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`); the derivation is
+`../_shared/evidence/enderio/alloy-0.2.20/upstream-derivation.txt`:
+
+| Fact | Citation |
+|---|---|
+| 64,000 uI capacity, 20 uI/t usage | `config/machines/common/EnergyConfig.java:62-66` |
+| three input slots + one output; energy in only | `content/machines/alloy/AlloySmelterBlockEntity.java:54-55,73,145-152` |
+| each tick spends min(stored, remaining, usage) | `foundation/task/PoweredCraftingMachineTask.java:40-43`; `foundation/io/energy/MachineEnergyStorage.java:90-98` |
+| sized inputs, item-or-tag; output stack; energy int | `content/machines/alloy/AlloySmeltingRecipe.java:35-41,92-148,206-220` |
+| a machine faces the placer's opposite horizontal direction | `foundation/block/MachineBlock.java:37-53` |
+
+### The change
+
+- `src/runtime.rs`: the alloy rules and their six unit tests - `AlloySlot`,
+  `AlloyInput`, `AlloyRecipe`, `AlloyTick`, `alloy_matches` (multiset match
+  over three slots with `SizedIngredient` counts, any slot order, every unused
+  slot blank), `alloy_consume`, `alloy_output_fits`, `alloy_tick` (usage-capped
+  FE per tick, done at the recipe's total) and `machine_facing`; the `ALLOY_*`
+  constants (3 inputs + 1 output, capacity 64,000, usage 20, the recipe type
+  `enderio:alloy_smelting`).
+- `src/support.rs`: `enderio:alloy_smelter`, its 4-slot container (3 inputs +
+  output, every face reaching all four), its 64,000 FE input-only buffer, the
+  placement-facing block part, the ticking block entity part (first matching
+  recipe in file order; energy/progress/recipe saved in the block entity's
+  compound) and the recipe decoder that reads the carried alloy_smelting files
+  from `recipes_of_type`. An entry's item/tag is handed to the host as JSON
+  text (`"minecraft:beetroot"`, `"#c:ingots"`): a bare id is invalid JSON and
+  the host refuses it (measured in run 50436355619 - the recipe parsed but
+  matched nothing).
+- `src/lib.rs`: the block entity type, the container/energy/parts
+  registrations, and the `enderio:alloy_smelting` recipe type + raw serializer.
+- Content: the block declaration (`facing` enum), 4-variant blockstate,
+  block/item models on the carried machine textures, item definition, lang,
+  self-drop loot table, and the one carried alloy recipe whose items exist in
+  this port (`alloy_smelting/red_dye.json`: beetroot 1 + clay 3 + egg 6 -> 12
+  red dye, 1,600 FE).
+- `tools/e2e.sh`: leg AE - the smelter is fed through `ctl container`, FE is
+  pushed through the block's ENERGY capability (`/enderio energy ... push`),
+  the craft is asserted to consume exactly 1,600 FE and all inputs while
+  producing 12 red dye, a second smelter with no energy keeps its inputs, and
+  SELFTEST inverts the craft assertion first.
+- `horizon-mod.toml`/`Cargo.toml`: 0.2.20, the alloy smelter in the
+  description; `README.md` updated and synced to the author repo's `main`,
+  which the hosted package build reads it from (the test branch carries the
+  code subset only).
+
+### Recorded deviations
+
+- **The capacitor slot is not ported** (upstream's inventory layout adds one
+  after the output): the capacitor item is a later family, so the machine has
+  no upgrades.
+- **The menu and screen are not ported**: `ctl container` and `/enderio energy`
+  are the readout, as the commands were for the conduit before its screen.
+- **The progress display is not ported**: upstream's `ProgressMachineBlock`
+  adds a `POWERED` boolean for it; this port carries only `facing`.
+- **A custom-shaped ingredient entry is not matched**: the host's
+  `recipe_ingredient` reads JSON strings/arrays only (an object is None), so
+  such a recipe stays carried but inert; the carried recipe uses plain items.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.19 section: **98 passed** at `7ec3f5b`.
+RED first, hosted (run **50266396579**, `unit.log` `EXIT:101`): **43 errors** -
+`E0422 cannot find struct ... AlloySlot/AlloyInput/AlloyRecipe/AlloyTick`,
+`E0425 cannot find function machine_facing / alloy_matches ...` - the six new
+runtime tests written against the missing surface
+(`../_shared/evidence/github-actions-probes/enderio/run-50266396579/`).
+
+Failed attempts, all kept in the evidence tree: run **50423509647** died at fmt
+(an unclosed `use` block); **50424811381** died at fmt (ten formatting diffs,
+applied verbatim); **50425285523** ladder green but the modded game crashed at
+launch (`AlloySmelterPart is attached to enderio:alloy_smelter twice` - one
+part type may fill only one table, so the facing hook is its own part);
+**50428096480** did not compile (`BlockEntityPart: BlockPart` supertrait - the
+ticking part needs the empty `BlockPart` impl, as the conduit's has);
+**50432306515** did not compile (a borrow in a temporary diagnostic);
+**50436355619** ladder green and the package built, but the in-game AE leg read
+`debug_match: 0` - the tick ran (119 ticks, 4 slots) and the recipe was found
+(1), yet the bare item id handed to `recipe_ingredient` is not JSON, so the
+input list was empty. Green: run **50441337508** (104 passed, e2e PASS,
+SELFTEST `EXIT:1`), and the acceptance run below re-cut the package with the
+README the tree carries.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+Acceptance run **50446692907** (push-triggered, GitHub-hosted
+`ubuntu-24.04`) `conclusion=success`; the earlier green run **50441337508**
+ran the same source. The same slice also ran green on Groundbox
+(`ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404`
+run 50445608629) before the README sync re-cut the package. Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` carried the exact slice
+bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **104 passed**, 0 failed, 0 warnings |
+| native-build | `EXIT:0` |
+| e2e default | `PASS: ...` + `EXIT:0` |
+| SELFTEST inverted | `FAIL: SELFTEST: the alloy smelter made 12 red dye from 1600 FE, so the check is alive (selftest, must fail)` + `EXIT:1` |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **158,565 B**, 111 files, version inside `0.2.20` |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) |
+| package sha256 | `b51859650c9197c9aa36e2429e557a8485bd005b4a0d46bc19bf67ee0b63aef1` (both builds and the deployed file) |
+
+### In game (leg AE, run 50446692907)
+
+```
+== AE: the alloy smelter crafts from FE and keeps its inputs without energy ==
+  alloy smelter state: enderio:alloy_smelter[facing=north]
+  fed slots: [{"item":"minecraft:beetroot","count":1},{"item":"minecraft:clay_ball","count":3},{"item":"minecraft:egg","count":6}]
+  no energy after 100 ticks: red dye 0, beetroot 1
+  pushed 64000 FE, buffer reads 63940
+  crafted: red dye 12; energy 0 -> 62400; inputs left beetroot 0 clay 0 egg 0
+  no-energy control after 120 ticks: red dye 0, beetroot 1
+```
+
+Every reading is parsed: the fed slots are `ctl container` JSON, the buffer is
+the `/enderio energy` chat line, and the output is another `ctl container`
+count. The 64,000 FE push went through the block's ENERGY capability on its
+`up` face; 80 ticks later the smelter had made 12 red dye from the carried
+recipe, consumed all three inputs and spent exactly 1,600 FE (64,000 ->
+62,400; the buffer already read 63,940 right after the push because crafting
+had started). The control smelter with the same inputs and no energy kept
+them for 120 ticks. `SELFTEST=1` inverts the craft assertion first and exits 1
+naming it.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **alloy smelting recipe match** (sized inputs, any slot order, unused slots blank) | **tested** | unit `an_alloy_recipe_matches_its_items_in_any_slot_order_with_counts`; AE crafts 12 red dye |
+| **input consumption** (exact counts, emptied slots cleared) | **tested** | unit `alloy_consumption_takes_exact_counts_and_clears_emptied_slots`; AE inputs 0 after |
+| **output fit** (empty or same item with room) | **tested** | unit `the_alloy_output_only_fits_an_empty_or_same_item_slot_with_room` |
+| **energy per tick** (usage cap, partial last tick, no energy = no progress) | **tested** | unit `a_craft_tick_spends_the_usage_until_the_recipe_is_done`; AE 64000 -> 62400 |
+| **64,000 FE capacity, 20 FE/t, 3 inputs + output** | **tested** | unit `the_alloy_smelter_defaults_are_upstreams`; `/enderio energy` reads 64000/64000 |
+| **ENERGY capability insert** (input-only buffer) | **tested** | AE push up 64000 accepted, read back 63940 after the first ticks |
+| **machine facing** (the placer's opposite) | **tested** | unit `a_machine_faces_the_opposite_of_its_placer`; AE `facing=north` |
+| **no-energy control** (inputs kept) | **tested** | AE control smelter: 120 ticks, no red dye, beetroot kept; SELFTEST inverts it too |
+| menu and screen | **not ported** | the deviation above |
+| capacitor slot / upgrades | **not ported** | no capacitor item family yet |
+| the alloy system's ingots and the conduit recipe | **not ported** | gap 7: the smelter is its first piece |
+| SAG mill, Stirling generator, soul binder, obelisks | **not ported** | gap 5 continues |
+
+### Upstream defect check
+
+No upstream defect found in this family: the three-input match, the sized
+counts, the 20 FE/t usage and the 64,000 FE capacity are upstream's own values.
+
+### Changelog (0.2.20)
+
+> **0.2.20 - the alloy smelter.** The first Ender IO machine: three input
+> slots and an output, a 64,000 FE buffer that only takes energy, and the
+> `enderio:alloy_smelting` recipe type over the carried data files. It crafts
+> while it has FE and holds its inputs without it. Its menu and screen are not
+> ported yet; `ctl container` and `/enderio energy` are the readout.
+
+Visual: screenshots read-open 6 frame(s), sha256 540f924e7af3eadaaec6a21689b3459ed4423b8d221a43ec45610c5e68be44e4 bf2bed4242f4c3fc98b63ab9e837a6db878124aab639b53b983879f44f0e3450 0b5ac45d77395065dbe7491260852643d809f20f89175838c96f3d76acecb969 86b3c092ca05a84ffbea14080012a2e9f6eee6065afc479e33d11f09e93d7715 a2f75e00ab873da0d00c39007322ae3a94ad99b452e38ce1a856ef62cf931db5 37e2c0ddbf11792fbfbaebb16025897a88ba4c0f0d94c37ab934d75baf2763c2, verdict recorded, PNGs deleted
+CI: backend=github (push-triggered run 50446692907, runner ubuntu-24.04); single backend: no other backend tried for the accepted run
+
+## Next slice
+
+The **alloy system's ingots**, gap 7's next piece before the conduit recipe:
+carry the alloy ingot items (`enderio:conductive_alloy_ingot`,
+`pulsating_alloy_ingot`, `energetic_alloy_ingot`, `vibrant_alloy_ingot`,
+`redstone_alloy_ingot`, `dark_steel_ingot`, `soularium_ingot`, ...) and their
+carried `alloy_smelting` recipes, whose inputs are common tags
+(`c:ingots/iron`, `c:ingots/copper`, `c:dusts/redstone`, `c:ender_pearls`) the
+world already resolves. Why it fits the tier: items + data recipes through the
+machine just proved, no new block entity. In-game assertion: feed one iron and
+one copper ingot to the alloy smelter, tick it with FE, and assert
+`ctl container` reads 2 `enderio:conductive_alloy_ingot` with both inputs
+consumed and exactly 3,200 FE spent; then craft the item conduit recipe with
+the alloy it made.
+
+## The alloy ingots (0.2.21, 2026-12-19)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 7's next
+piece after the smelter: the **alloy ingots** and their carried
+`alloy_smelting` recipes, and the `c:ingots/*_alloy` tags repointed from the
+vanilla stand-ins (0.2.11) to the port's own ingots, so the conduit tier
+recipes spend real alloy. Package **0.2.21** (was 0.2.20).
+
+Merge state measured at gate (2026-12-19): `main` entry head **0.2.20**, no
+open enderio PR - **0.2.21 is unused** on main and in any open PR. No PR action
+in this slice. Gate log: `../_shared/evidence/enderio/alloys-0.2.21/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+The jar's own data files are the behaviour (no class was read for this
+slice): `data/enderio/recipe/alloy_smelting/*.json` (sized inputs, item or
+tag; output stack; `energy` int) and the alloy ingot items' assets.
+
+| recipe file | inputs | out | energy |
+|---|---|---|---|
+| conductive_alloy_ingot | `c:ingots/iron` 1 + `c:ingots/copper` 1 | 2 | 3,200 |
+| pulsating_alloy_ingot | `c:ingots/iron` 1 + `c:ender_pearls` 1 | 2 | 4,800 |
+| redstone_alloy_ingot | `c:dusts/redstone` 1 + `c:ingots/copper` 1 | 1 | 3,200 |
+| energetic_alloy_ingot | `c:dusts/redstone` 1 + `c:ingots/conductive_alloy` 1 + `c:ingots/gold` 1 | 2 | 4,800 |
+| vibrant_alloy_ingot | `c:ingots/energetic_alloy` 1 + `c:ender_pearls` 1 + `c:dusts/glowstone` 1 | 2 | 5,600 |
+| soularium_ingot | `neoforge:compound[soul_sand, soul_soil]` 1 + `c:ingots/gold` 1 | 1 | 5,600 |
+
+Not carried: `dark_steel_ingot` and `end_steel_ingot` - `c:dusts/coal`'s only
+member is `enderio:powdered_coal`, made by the unported SAG mill, and end steel
+needs dark steel. Their items are carried (creative-only); the recipes are a
+recorded gap.
+
+### The change
+
+- **Content, no new match rule**: the alloy smelter's match (`AlloyInput`,
+  sized multiset over tag-expanded item lists) already expresses these
+  recipes; what was missing was the items, the recipes and the tags. Eight
+  ingot items (`data/enderio/horizon/item/`, `minecraft:iron_ingot` template,
+  upstream model/definition/texture/lang, in the creative tab); six
+  `alloy_smelting` files copied verbatim from the jar; nineteen `c:` tags - the
+  four alloy tags repointed and `ingots/{copper,gold,dark_steel,
+  redstone_alloy,soularium,end_steel}`, `dusts/{redstone,glowstone}` and
+  `ender_pearls` added.
+- `src/support.rs`: the recipe decoder walks a NeoForge **compound**
+  ingredient to its children and reads each one (any child matches, as
+  upstream's `CompoundIngredient`): the host's `recipe_ingredient`
+  (`native_hooks/base.rs`) reads only the string and list shapes and answers
+  `None` for every object, so the soularium recipe's compound input could never
+  parse as one object. Recorded limit: other object shapes (intersection,
+  difference) are still unread by that host function.
+- `tools/craft_tier.py`: a source slot is found by the ingredient's item id in
+  the open menu (so an ingredient a machine made, not a `give`, is placed the
+  same way) and the V cases now give the alloy ingots the repointed tags read;
+  new case `item_conduit_alloy` (only the six binders given).
+- `tools/e2e.sh`: leg AF; the SELFTEST inversion moved from AE to AF.
+
+### Upstream defects fixed
+
+None found in upstream content. The stand-in tags were a recorded deviation of
+0.2.11, resolved here by the real ingots - a completion, not a defect fix. One
+port-side defect was found in game and fixed: the compound ingredient above
+(the run is kept below).
+
+### Red -> green (TDD, hosted)
+
+Red first, with the census tests in and the data out (the tags at their 0.2.20
+stand-ins, the alloy recipes absent): `every_alloy_tag_names_the_ports_ingot_not_a_stand_in`,
+`every_carried_alloy_recipe_has_the_jars_output_and_energy` and
+`every_tag_a_carried_alloy_recipe_reads_is_declared_here` failed; **104
+passed, 3 failed** (run **50451681072** @ `0743325`, `unit.log` EXIT:101; e2e
+skipped by `needs: ladder`). Kept attempt before it: run **50451063356** died
+at `fmt` EXIT:1 (formatting applied verbatim from the log).
+
+The first full green attempt, run **50454565208** (Groundbox), had a green
+ladder (**107 passed**) and a byte-identical package, but the e2e failed at
+the soularium craft: `FAIL: the alloy smelter made 0 enderio:soularium_ingot,
+expected 1` (the other five alloy crafts passed with their exact FE:
+59,200 / 60,800 / 59,200 / 58,400). Root cause read from the pin, not
+guessed: `recipe_ingredient` refuses every object (see above); the decoder now
+walks compound children. The e2e-shots and logs of that run are kept.
+Final: run **50456204569**, **107 passed**, 0 failed.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404`
+(the GitHub-hosted run 50455523286 was queued behind 20+ active runs and was
+cancelled by this dispatch). Test branch `test/github-actions-enderio` on
+`AdLf0208/ender_io` @ `653643dbf3a0b4a69e6bddcef91d67290be870ec` carried the
+exact slice bytes (plus the README, which the package packs).
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **107 passed**, 0 failed, 0 warnings |
+| package x2 (hosted) | `BUILD_CMP=identical`, **184,935 B**, 158 files, version inside `0.2.21` |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) |
+| package sha256 | `ba8acd795e672c7b405596a85706ced61a43ac1e7f891f615f6605446810b784` (both builds and the deployed file) |
+| e2e default | `PASS: ...` + `EXIT:0` (`e2e-human.log`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the alloy smelter made 2 conductive alloy from 3200 FE, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game (leg AF, run 50456204569)
+
+```
+== AF: the alloy ingots smelt from their carried recipes and feed the conduit recipe ==
+  enderio:pulsating_alloy_ingot: made 2 (want 2), left minecraft:iron_ingot=0 minecraft:ender_pearl=0 =0, energy 59200 (want 59200)
+  enderio:redstone_alloy_ingot: made 1 (want 1), left minecraft:redstone=0 minecraft:copper_ingot=0, energy 60800 (want 60800)
+  enderio:energetic_alloy_ingot: made 2 (want 2), left minecraft:redstone=0 enderio:conductive_alloy_ingot=0 minecraft:gold_ingot=0, energy 59200 (want 59200)
+  enderio:vibrant_alloy_ingot: made 2 (want 2), left enderio:energetic_alloy_ingot=0 minecraft:ender_pearl=0 minecraft:glowstone_dust=0, energy 58400 (want 58400)
+  enderio:soularium_ingot: made 1 (want 1), left minecraft:soul_sand=0 minecraft:gold_ingot=0 =0, energy 58400 (want 58400)
+  conductive alloy: made 2, inputs left iron 0 copper 0, energy 60800
+  the conduit moved the made alloy into the chest: 2
+  conductive alloy taken from the chest menu into hotbar slot 0: 2
+PASS: item_conduit_alloy crafted enderio:conduit x8, ingredients consumed
+```
+
+Every reading is parsed: the input/out counts are `ctl container` JSON, the
+buffer is the `/enderio energy` chat line, the chest and hotbar moves are the
+menu's slot reply. The six crafts spend exactly their recipe's FE (64,000
+minus the quoted cost) and consume every input. The chain is the brief's
+assertion: the conductive alloy the smelter made (2, from iron + copper, 3,200
+FE) travels through an item conduit into a chest, is taken from the chest menu
+into the hotbar, and crafts the item conduit recipe x8 with a pulsating ingot
+and six binders. The AE leg (red dye) and the no-energy control smelter re-ran
+green in the same run; `SELFTEST=1` inverts AF's conductive assertion first and
+exits 1.
+
+Visual: screenshots read-open 7 frame(s), sha256 d38d71efb6c7df0b0a5843abd17b2cd6f057bd102310fa1bc3b274b29260c00c c0f6ba9d398e68695953d1f31757f6738fea854b753f84c9e93a65514f7f2f1e dd789fd0adfb8092d0a25618c90f7b28e064d9cbb767e4608e17ca64508be31a 9c05f1f28043ee6a4134c1d297f5fa90da1f9556bc61559ecfe1bc7d88e5f760 757e7c64c4779ff950a965db5b3797b5774a4861297316516593bc8fc1d6f1a3 a68f179604efdff1bdc00439531c4bd6f23138fa2b649cb95ef3e12226edd957 2819a97bc49f6612b2b8d9d8703075104974977ffb916c53bc44e8cc1f3e4996, verdict recorded, PNGs deleted
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **alloy ingot items** (8: model, definition, texture, lang, tab) | **tested** | AF crafts 6 of them; V's tier recipes craft with them; unit tag census |
+| **alloy smelting recipes** (conductive, pulsating, redstone, energetic, vibrant, soularium) | **tested** | AF: exact output id/count, every input consumed, exact FE per craft; unit `every_carried_alloy_recipe_has_the_jars_output_and_energy` pins the jar's counts and energy |
+| **compound ingredient** (soularium's soul sand/soil) | **tested** | AF soularium x1; the run before the fix failed on it |
+| **alloy tags repointed** | **tested** | unit `every_alloy_tag_names_the_ports_ingot_not_a_stand_in`; V crafts each tier recipe with them |
+| **the item conduit recipe spends the made alloy** | **tested** | AF: smelter -> conduit -> chest -> chest menu -> hotbar -> `item_conduit_alloy` x8 |
+| dark_steel / end_steel recipes | **not ported** | `c:dusts/coal` needs `enderio:powdered_coal` (SAG mill, unported); end steel needs dark steel |
+| alloy storage blocks, nuggets, grinding balls, gear/armour/tools | **not ported** | the rest of the alloy family |
+| the smelter's menu and screen | **not ported** | unchanged gap 5 |
+
+### Changelog (0.2.21)
+
+> **0.2.21 - the alloy ingots.** Eight alloy ingots (conductive, pulsating,
+> energetic, vibrant, redstone, dark steel, soularium, end steel) are carried
+> with six of their alloy-smelting recipes (3,200-5,600 FE each), and the
+> `c:ingots/*_alloy` tags now name them instead of the vanilla stand-ins, so
+> the conduit tier recipes spend real alloy. The decoder now reads a NeoForge
+> compound ingredient child by child (the host reads only strings and lists).
+> Proven in game: every carried alloy recipe smelted its exact output for its
+> exact FE, and an item conduit carried the conductive alloy the smelter made
+> into the item conduit recipe. Dark steel and end steel recipes stay
+> uncarried (powdered coal needs the SAG mill).
+
+## Next slice
+
+The alloy smelter's **menu and screen** - gap 5's remainder for the machine
+already ported: upstream's `AlloySmelterMenu` (three inputs, output, capacitor)
+and its screen with the progress arrow. Why it fits the tier: a menu/screen on
+an existing block entity, the same `machines` shape the conduit screen (0.2.10)
+and the capacitor bank proved. In-game assertion: right-click the smelter, read
+`ctl screen` slots (the 4 machine slots + the player's), `ctl click-slot` an
+iron and a copper ingot from the inventory into input slots 0/1, push FE with
+`/enderio energy`, wait, and assert the output slot reads 2
+`enderio:conductive_alloy_ingot` and a click moves them into the player
+inventory; the SELFTEST inverts the output assertion. After it: the SAG mill
+(which unblocks powdered coal, dark steel and end steel).
+
+## The alloy smelter's menu and screen (0.2.22, 2026-12-19)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged). Gap 5's
+remainder for the alloy smelter ported at 0.2.20: upstream's
+`AlloySmelterMenu` and its screen. Package **0.2.22** (was 0.2.21).
+
+Merge state measured at gate (2026-12-19): `main` entry head **0.2.20**, open
+PR **#3001** (`Update enderio 0.2.21`, branch `submit/enderio-0.2.21`) - 0.2.21
+is carried by that PR, so **0.2.22 is unused** on main and in any open PR. No
+PR action in this slice. Gate log:
+`../_shared/evidence/enderio/menu-0.2.22/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`), analysis clone
+`../_shared/upstream/enderio` (gitignored, deleted after the notes):
+
+| Fact | Citation |
+|---|---|
+| 3 inputs at (55,38)/(80,28)/(104,38), output at (80,79), capacitor at (8,89), player inventory at (8,126) | `content/machines/alloy/AlloySmelterMenu.java`, `addSlots` |
+| progress is a float sync slot, the mode an enum sync slot | same file, `progressSlot`/`modeSlot` |
+| screen 176x208, two bottom-up progress widgets at (56,56) and (104,56), energy widget, mode widget, redstone picker, IO overlay | `client/.../gui/screen/AlloySmelterScreen.java` |
+| background textures `alloy_smelter_{auto,alloy,furnace}.png` | same file |
+
+### The change
+
+- **Content**: `data/enderio/horizon/menu/alloy_smelter.json` - the mod menu
+  type `enderio:alloy_smelter`, 4 container slots (the three inputs and the
+  output), 2 data slots (progress, recipe total) and the output as a take-only
+  `result`.
+- `src/runtime.rs`: `ALLOY_MENU`, the data-slot constants, the screen size and
+  inventory origin, `ALLOY_SCREEN_SLOTS` (upstream's coordinates), the arrow
+  box, `alloy_progress_fraction`, `alloy_screen_layout` and
+  `alloy_write_data`, with three unit tests and compile-time screen-bounds
+  invariants.
+- `src/support.rs`: the container names its menu; `AlloySmelterClick` opens
+  the block entity's menu on right-click (`ServerPlayer.openMenu`, both the
+  empty-hand and held-item paths; sneaking passes); `AlloySmelterScreen`
+  answers the `screen` layout (the four machine slots, inventory at 8/126, no
+  hidden slot) and draws the progress arrow from the menu data; the smelter
+  tick writes the data slots (progress, recipe total) through its tick
+  payload, which the open menu's container sync sends.
+- `src/lib.rs`: registers the click part on the block and the screen part on
+  the block entity type.
+- `tools/e2e.sh`: leg AG (menu open, 4 machine + 36 player slots, iron/copper
+  clicked from the inventory into inputs 0/1, 64,000 FE pushed, output 2
+  conductive alloy after exactly 3,200 FE, a click into the player inventory);
+  the SELFTEST inversion moved from AF to AG.
+
+### Recorded deviations
+
+- **The capacitor slot is not ported** (no capacitor item family), so the menu
+  has 4 container slots, not 5.
+- **The screen is a subset**: the progress arrow is one horizontal `fill` bar
+  drawn from the data slots, not upstream's two sprite widgets over a carried
+  GUI texture; the mode widget, energy bar, redstone picker and IO overlay are
+  not ported. The pin draws the plain panel, the slot frames and the labels
+  (`own_background = false`, `own_labels = false`).
+- **The arrow is data-driven, not a widget**: `ctl screen` asserts the slots;
+  the arrow is read from the mid-craft frame.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.21 section: **107 passed** at `7ec3f5b`.
+RED first, with the three new runtime tests and stub bodies: run
+**50460763656** (`unit.log` `EXIT:101`) - **107 passed; 3 failed**, exactly
+`the_alloy_screen_places_every_machine_slot_and_hides_none`,
+`the_alloy_arrow_reads_progress_over_total_and_clamps` and
+`the_alloy_menu_data_carries_progress_and_total_capped_to_the_wire`; the e2e
+job was skipped by the `needs: ladder` gate. A first red attempt,
+**50460390920**, died at `fmt` (two formatting diffs, applied verbatim).
+
+Kept attempts on the way to green (all mirrored under
+`../_shared/evidence/github-actions-probes/enderio/`): **50461594401** and
+**50464389422** fmt (import-list and arrow-draw-chain diffs, applied verbatim);
+**50465861360** one unit failed (the screen-geometry assertion double-counted
+the hotbar row - corrected to the real three-row + hotbar geometry and
+compile-time invariants); **50466233900** clippy (an unused `DrawContext`
+import, and constant assertions moved to `const` items); **50467419231** e2e
+(the conduit screen leg's documented aim flake, then AG's interact aborted
+under `set -e` with the player teleported past the arena floor's edge - the
+position moved onto the floor, the open now retries and quotes its reply, and
+the clicks are guarded); **50469489572** e2e (AG interact aborted again, the
+same old harness form). Green: **50471859464**.
+
+### Ladder (pin `7ec3f5b`, hosted via the push-triggered `gh-slice.sh` branch)
+
+`ROUTE_DECISION` absent (push-triggered run, GitHub-hosted). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @ `f0257dd1` carried the
+exact slice bytes plus the README the package packs. Run **50471859464**
+`conclusion=success`, ladder and e2e both success.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **110 passed**, 0 failed, 0 warnings |
+| native-build | `EXIT:0` |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **189,388 B**, 159 files, version inside `0.2.22` |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` |
+| package sha256 | `6e436b697fcba9946e2c96092a359f11bfae13e6dd2f826ab974d66c4abf0b84` (both builds and the deployed file) |
+| e2e default | `PASS: ...` + `EXIT:0` |
+| SELFTEST inverted | `FAIL: SELFTEST: the alloy smelter menu read 2 conductive alloy, so the check is alive (selftest, must fail)` + `EXIT:1` |
+
+### In game (leg AG, run 50471859464)
+
+```
+== AG: the alloy smelter's menu opens, feeds its slots and shows the craft ==
+  screen: {"screen":"container","title":[{"bold":false,"color":null,"italic":false,"text":"Alloy Smelter"}],"machine":[{"slot":300,"item":null,"count":null},{"slot":301,"item":null,"count":null},{"slot":302,"item":null,"count":null},{"slot":303,"item":null,"count":null}],"menu_slots":40}
+  menu slots: machine 4, player 36
+  inputs: [{"slot":300,"item":"minecraft:iron_ingot","count":1},{"slot":301,"item":"minecraft:copper_ingot","count":1},{"slot":302,"item":null,"count":null}]
+  alloy menu screenshot: .../alloy-ag.png
+  menu output: conductive alloy 2, energy 60800
+  conductive alloy in the player slot 0 after the click: 2
+  conductive alloy clicked from the output into the inventory: 2
+```
+
+Every reading is parsed: the title and the 40 slots are `ctl screen` JSON, the
+input/output slots are the same menu's slots after `ctl click-slot` moves, and
+the buffer is the `/enderio energy` chat line. The iron and copper went from
+the player's inventory into inputs 0/1 by real menu clicks, the craft made 2
+`enderio:conductive_alloy_ingot` for exactly 3,200 FE (64,000 -> 60,800) and
+consumed both inputs, and one more click pair moved the output into the
+player's inventory (read both on the screen and in `ctl inventory`).
+`SELFTEST=1` inverts the output assertion first and exits 1 naming it.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **alloy menu opens on right-click** | **tested** | AG: title `Alloy Smelter`, 4 machine + 36 player slots |
+| **machine slots are the block entity's** | **tested** | AG: iron/copper clicked in from the inventory, the craft reads them |
+| **output slot is take-only and crafts** | **tested** | AG: 2 conductive alloy after exactly 3,200 FE |
+| **output click into the inventory** | **tested** | AG: player slot holds 2, `ctl inventory` counts 2 |
+| **progress arrow** | **tested (visual)** | AG's mid-craft frame read-open: partial orange arrow over its track, data slots [progress, 3200] |
+| capacitor slot / mode widget / energy bar / redstone picker / IO overlay | **not ported** | deviations above |
+| menus of the other machines | **not ported** | gap 5 continues |
+
+### Upstream defect check
+
+No upstream defect found in this family: the slot coordinates, the inventory origin and the progress syncing are upstream's own design; the reduced widget set is a port deviation, not a defect.
+
+### Changelog (0.2.22)
+
+> **0.2.22 - the alloy smelter's menu and screen.** Right-clicking the smelter
+> opens its menu: the three input slots and the output plus the player's
+> inventory, with the output take-only. The screen places the four machine
+> slots where upstream does and draws the progress arrow from the menu's data
+> slots (progress and recipe total, written by the smelter's tick). Proven in
+> game: an iron and a copper ingot clicked from the inventory into inputs 0/1
+> crafted 2 conductive alloy for exactly 3,200 FE, and a click moved them into
+> the player's inventory.
+
+Visual: screenshots read-open 8 frame(s), sha256 a8b5441ee12649e219ce1c0bfbdb6c956bddd83f24036b3df9be8b5e8fe75b28 03099491298bd79c36a78e2e2435059a2e5aa72e767c8e5cde848f55c64fc6db 9cb804abc20ec07e1807ba5f21dc5bd35eccb5e81aef2aa3b9e25d08ef78f13d d8150a126b28b73ff01f81ce19f3691af1907f46e0ae6bbb0917a4bb5eef7aa8 c6b49c1da0027a31c6506e5a27138bb39b2258b35177ad22e069b79dd7460aa4 12671a062d1a9acefb9c998c0327ff8bbb96f3974f85d10e991b67b7703c537c f82b13f61679e30371e56ac59625896ea65cc9d9eadffa08867ab1dd306e0e26 bd0dd4b472411f2e9d54dfcc6c9b024a6b6750366420db93456504a52978042f, verdict recorded, PNGs deleted
+CI: backend=github (push-triggered run 50471859464, runner ubuntu-24.04); single backend: no other backend tried for the accepted run
+
+## Next slice
+
+The **SAG mill**, gap 5's next machine: place it, feed it an input and FE, and
+assert it grinds to its output with the exact FE spent; it unblocks
+`enderio:powdered_coal` (and so dark steel and end steel). Why it fits the
+tier: a second machine on the same block-entity/energy/container shape the
+alloy smelter proved, now with its data-driven grinding recipes. In-game
+assertion: place the SAG mill, `ctl container` an ore into its input, push
+64,000 FE through the ENERGY capability, wait, and assert the output slot
+reads the ground item with the input consumed and exactly the recipe's FE
+spent, while a no-energy control keeps its input; then use the powdered coal
+in the dark-steel alloy recipe.
+
+## The SAG mill (0.2.23, 2026-12-19)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 5's next family: the **SAG mill**, the
+second machine, which also unblocks `enderio:powdered_coal` and so the dark
+steel alloy recipe. Package **0.2.23** (was 0.2.22).
+
+Merge state measured at gate (2026-12-19): registry `main` entry head **0.2.20**,
+open PR **#3001** (`Update enderio 0.2.22`, branch `submit/enderio-0.2.21`) - so
+**0.2.23 is unused** on main and in the open PR. No PR action in this slice.
+Gate log: `../_shared/evidence/enderio/sag-0.2.23/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone
+`/tmp/opencode/enderio-sag/upstream`, deleted after the notes):
+
+| Fact | Citation |
+|---|---|
+| 64,000 uI capacity, 20 uI/t usage | `config/machines/common/EnergyConfig.java:102-105` (`sagMill` row) |
+| One input, four outputs, a grinding-ball slot and a capacitor; energy in only | `content/machines/sag_mill/SagMillBlockEntity.java` (`createInventoryLayout`, `EnergyIOMode.Input`) |
+| The recipe matches one input ingredient; each craft costs `energy x grindingBall.powerUse()` | `SagMillingRecipe.java` (`matches`, `getEnergyCost`) |
+| Outputs roll once per task: one pass at `outputCount` 1.0 without a ball, then each present output at `chance x chanceMult`; the outputs are cached and tried against the four output slots before the input is consumed | `SagMillingRecipe.craft`; `foundation/task/CraftingMachineTask.tick` (`placeOutputs` then `consumeInputs`) |
+| The carried recipes all cost 2,400 FE; coal -> 1 powdered coal (guaranteed) + 10 % extra + 10 % optional sulfur | the jar's `data/enderio/recipe/sag_milling/*.json` |
+| Dark steel: iron 1 + c:dusts/coal 1 + c:obsidians 1 -> 2 ingots, 3,200 FE | the jar's `data/enderio/recipe/alloy_smelting/dark_steel_ingot.json` |
+| A machine faces the placer's opposite | `foundation/block/MachineBlock.java:37-53` |
+
+### The change
+
+- `src/runtime.rs`: shared renames as the SAG mill reuses the machine concepts -
+  `alloy_tick` -> `machine_tick`, `AlloyTick` -> `MachineTick`, `AlloySlot` ->
+  `MachineSlot`, `ALLOY_STACK_LIMIT` -> `MACHINE_STACK_LIMIT` (behaviour
+  unchanged; the alloy tests assert the same values). New: `SAG_*` constants
+  (input 0, four outputs 1..5, 64,000 FE, 20 FE/t, the `enderio:sag_milling`
+  type, the saved keys), `SagOutput`, `SagRecipe` (+ `accepts`), `sag_matches`,
+  `sag_craft` (the draw sequence above, from a scripted `draw` so the game's
+  random stream stays vanilla's) and `sag_output_slot` (first empty or matching
+  slot with room).
+- `src/support.rs`: `ingredient_texts` extracted from the alloy decoder (both
+  machines read ingredient entries the same way). `enderio:sag_mill`, its 5-slot
+  container (input + four outputs, every face reaching all), its 64,000 FE
+  input-only buffer, the placement-facing part, the ticking part and
+  `sag_mill_tick` (match -> spend -> roll at completion -> place all outputs or
+  wait -> consume one input); `sag_recipe_from_json` reads energy, the input
+  ingredient and each output's item/tag, count and chance.
+- `src/lib.rs`: the block entity type, container, energy, facing part, ticking
+  part and the `enderio:sag_milling` recipe type + raw serializer.
+- Content: the `enderio:sag_mill` block (stone template, 2.5/8.0, `facing`), its
+  blockstate/model/item definition, the carried front texture, lang, self-drop
+  loot, creative tab; `enderio:powdered_coal` (gunpowder template, carried
+  texture/model), the `c:dusts/coal`, `c:obsidians` and `c:stones` tags, the
+  carried `sag_milling/{coal,stone}.json` and `alloy_smelting/dark_steel_ingot.json`.
+
+### Recorded deviations
+
+- **The grinding-ball slot and its bonuses are not ported** (no grinding-ball
+  item family): the port rolls the no-ball case (one pass, chance multiplier
+  1.0), which is upstream's behaviour with an empty ball slot. The `bonus`
+  field is read nowhere for the same reason.
+- **The capacitor slot is not ported** (as on the smelter): no upgrades.
+- **The menu and screen are not ported**: `ctl container` and `/enderio energy`
+  are the readout (upstream `SagMillMenu`/`SagMillScreen` are later work).
+- **The `powered` block state is not ported** (as on the smelter): the model is
+  the inactive front; the active front texture is not carried.
+- **The output roll happens at completion, not at task start**: a craft retried
+  because the outputs are full re-rolls, where upstream caches the roll. The
+  e2e's rig has empty outputs, so the observable result is the same.
+- **The SAG mill's own crafting recipe is not carried**: it needs
+  `enderio:void_chassis` and `c:gears/iron`, which this port does not have.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.22 section: **110 passed** at `7ec3f5b`. RED
+first with the three new rule tests in and their bodies stubbed (`sag_matches`
+false, `sag_craft` empty, `sag_output_slot` None), hosted (run **50480051619**,
+`unit.log` `EXIT:101`): **114 passed; 3 failed** - exactly
+`a_sag_recipe_matches_only_its_input_items`,
+`sag_crafting_consumes_the_gate_draw_and_rolls_each_present_output` and
+`a_sag_output_takes_the_first_empty_or_matching_slot_with_room`; the e2e job was
+skipped by the `needs: ladder` gate. Two kept attempts precede it: run
+**50477541066** died at `fmt` `EXIT:1` (rustfmt diffs applied verbatim), and run
+**50479372633** did not compile (`E0599` `HashSet::first` - the ingredient set
+is unordered, now sorted before one member is taken).
+
+Green: run **50480520706** - **117 passed**, 0 failed - and the accepted run
+**50487814064** on the README-synced branch (same source bytes; the package
+packs the author repo's README, so the first accepted package was re-cut after
+committing the updated README to the test branch). Run 50487814064's first
+attempt was red at a pre-existing AA aim flake (`no face of block [24,100,-6]
+is visible from here`), and its failed e2e job was rerun on the same bytes:
+attempt 2 is green.
+
+### Ladder (pin `7ec3f5b`, hosted, push-triggered run 50487814064)
+
+`ROUTE_DECISION` absent for the accepted run: the explicit dispatch was
+refused at admission (`ROUTE_BACKEND=github kind=full`;
+`ROUTE_ADMISSION backend=github allowed=no reason=queue-backlog (running 17/20
+queued 34 >= 20)`), so the branch push's own run was watched. One earlier
+dispatch had already been refused the same way. Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`e7bc8c1692b312b472da5f89acbf735f5420d767` (the README commit on top of the
+exact slice bytes at `9c5286d9`) carried the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **117 passed**, 0 failed, 0 warnings |
+| native-build | `EXIT:0` |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **201,026 B**, version inside `0.2.23`, no `Cargo.lock` packed |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) |
+| package sha256 | `d004f2974f5bf1561bc1c3aea185f9f405d85ae9fc313e76e1261031be6f4ed5` (both builds and the deployed file) |
+| e2e default (control + A-AH + F same run) | `PASS: ...` + `EXIT:0` |
+| SELFTEST inverted | `FAIL: SELFTEST: the SAG mill ground 1 powdered coal, so the check is alive (selftest, must fail)` + `EXIT:1` |
+
+### In game at this pin (run 50487814064, leg AH)
+
+```
+== AH: the SAG mill grinds from FE and its powdered coal feeds the dark steel recipe ==
+  SAG mill state: enderio:sag_mill[facing=north]
+  fed slots: [{"item":"minecraft:coal","count":1}]
+  ground: powdered coal 2; energy 64000 -> 61600; coal left 0
+  powdered coal carried into the smelter: 2
+  dark steel 2; smelter energy 60800; iron 0 obsidian 0
+  stone ground: cobblestone 1; energy 61600 -> 59200
+  no-energy control after 140 ticks: powdered coal 0, coal 1
+```
+
+Every reading is parsed: the fed/output counts are `ctl container` JSON and the
+buffers are the `/enderio energy` chat line. The coal grind spent exactly
+2,400 FE (64,000 -> 61,600) and consumed its coal - the first run read 1
+powdered coal, this one 2 (the 10 % bonus output), so the assertion is the
+guaranteed `>= 1`; the stone grind made exactly one cobblestone (the stone
+recipe has no chance outputs) for exactly 2,400 FE more; the no-energy mill kept
+its coal. The ground powdered coal was carried by the item conduit into the
+smelter holding iron + obsidian, which then made 2 dark steel ingots for
+exactly 3,200 FE with both inputs consumed - so the `c:dusts/coal` tag names the
+port's powdered coal and the carried dark steel recipe runs off the SAG mill's
+output. The control mill and the no-energy phases would fail if the machine
+crafted without FE; `SELFTEST=1` inverts the powdered-coal assertion after
+every earlier leg and exits 1 naming it.
+
+Visual: screenshots read-open 9 frame(s), sha256 c9e5afe6..., 555acb21..., 1bb8f0c9..., 4c1890b7..., efae5a08..., 2b2a8b4c..., e3447efe..., 6f040495..., 0f369876..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_BACKEND=github kind=full; dispatch admission refused at queue backlog, so the push-triggered run 50487814064 was accepted - attempt 1 flaked at leg AA's aim and the failed e2e job was rerun on the same bytes); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **SAG mill block/item, one input + four outputs, 64,000 FE input-only buffer** (this slice) | **tested** | AH: placed, fed, 64,000 pushed and read back 61,600 after one craft; unit `the_sag_mill_declaration_is_upstreams` |
+| **sag_milling recipe match and craft** (input ingredient, exact FE, guaranteed + chance outputs) | **tested** | AH: coal -> powdered coal for exactly 2,400 FE; unit `a_sag_recipe_matches_only_its_input_items`, `sag_crafting_consumes_the_gate_draw_and_rolls_each_present_output` |
+| **output slots** (first empty or matching with room, all four) | **tested** | unit `a_sag_output_takes_the_first_empty_or_matching_slot_with_room` |
+| **per-tick FE spend and capacity** | **tested** | unit `the_sag_mill_spends_its_usage_until_the_recipe_is_done`; AH 64,000 -> 61,600 -> 59,200 |
+| **no-energy control** | **tested** | AH: 140 ticks, powdered coal 0, coal kept |
+| **powdered coal item + c:dusts/coal tag + dark steel recipe** | **tested** | AH: the conduit-carried powdered coal smelted 2 dark steel for 3,200 FE; unit `the_dark_steel_recipe_reads_the_ports_powdered_coal`; support `every_carried_alloy_recipe_has_the_jars_output_and_energy` (7 files) |
+| **carried sag recipes** (coal, stone) | **tested** | AH crafts both; support `every_carried_sag_recipe_is_the_jars_and_its_input_resolves` |
+| grinding balls, their bonuses and durability | **not ported** | deviation above; the no-ball path is upstream's |
+| the SAG mill's menu and screen, capacitor slot, `powered` state | **not ported** | deviations above |
+| the SAG mill's own crafting recipe | **not ported** | needs `enderio:void_chassis` + `c:gears/iron` |
+| the rest of the sag_milling family (modded ores, dusts, plant matter) | **not carried** | their input/output items are not in this port |
+
+### Upstream defect check
+
+No upstream defect found in this family: the one-input match, the per-tick
+usage, the 2,400 FE recipe cost, the chance roll and the place-before-consume
+order are upstream's own rules and are ported as written (the roll-at-completion
+timing is a recorded deviation, not a defect fix).
+
+### Changelog (0.2.23)
+
+> **0.2.23 - the SAG mill.** The second machine: one input and four output
+> slots, a 64,000 FE buffer that only takes energy, and the
+> `enderio:sag_milling` recipe type over the carried data files. It grinds for
+> exactly a recipe's FE at 20 FE per tick (coal -> powdered coal for 2,400 FE,
+> stone -> cobblestone), always dropping guaranteed outputs and rolling each
+> further output's chance from the level's own random stream. The carried
+> `enderio:powdered_coal` is `c:dusts/coal`'s member, so the carried dark steel
+> alloy recipe now smelts (iron + powdered coal + obsidian -> 2 ingots). Not
+> ported: grinding balls, the capacitor slot, the menu and screen, the
+> `powered` state. Package: **201,026 B**, sha256
+> `d004f2974f5bf1561bc1c3aea185f9f405d85ae9fc313e76e1261031be6f4ed5`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The SAG mill's **menu and screen** - gap 5's remainder for the machine just
+ported, the same shape the alloy smelter's menu (0.2.22) proved: upstream's
+`SagMillMenu` (one input, four outputs, grinding ball, capacitor) and its screen
+with the progress arrow and grinding-ball durability widget. Why it fits the
+tier: a menu/screen on an existing block entity, `machines` work under the same
+`deep` row, and the alloy menu is the pattern. In-game assertion: right-click
+the SAG mill, read `ctl screen` slots, click a coal from the inventory into the
+input, push FE with `/enderio energy`, wait, and assert the output slot reads
+the ground powdered coal while the progress data slot advances; the SELFTEST
+inverts the output assertion. After it: the grinding ball, then the Stirling
+generator (gap 5 continues).
+
+## The SAG mill's menu and screen (0.2.24, 2026-12-19)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 5's remainder for the SAG mill: its
+**menu and screen**, the same shape the alloy smelter's (0.2.22) proved.
+Package **0.2.24** (was 0.2.23).
+
+Merge state measured at gate (2026-12-19): registry `main` entry head
+**0.2.23**, no open enderio PR - so **0.2.24 is unused**. Gate log:
+`../_shared/evidence/enderio-sag-menu-0.2.24/gate.log`. No PR action in this
+slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+Upstream `SagMillMenu`/`SagMillScreen` (EnderIO v8.2.12-beta), as the
+constants' docs record it:
+
+| Fact | Citation |
+|---|---|
+| The mill's block opens menu type `enderio:sag_mill` on use (`MachineBlock.useWithoutItem`); the menu has the five machine slots (input 0, outputs 1-4) plus the player's 36 | `SagMillMenu`; `EIOMenus.SAG_MILL`; `SAG_MENU` |
+| Slot layout: input (80, 28); outputs (49, 75), (70, 75), (91, 75), (112, 75); grinding ball (122, 39); capacitor (8, 89); player inventory origin (8, 126) | `SagMillMenu.addSlots`; `SAG_SCREEN_SLOTS`, `SAG_SCREEN_INVENTORY_X/Y` |
+| The screen is 176 x 208 with a **top-down** progress widget 16 x 24 at (80, 47), fed by the menu's data: consumed FE and the recipe's total FE | `SagMillScreen`; `SAG_ARROW`, `SAG_DATA_PROGRESS/TOTAL` |
+| Vanilla menu data crosses as 16-bit values, so the write is capped at `i16::MAX` | `SAG_DATA_SLOTS`; `write_menu_data` |
+
+### The change
+
+- `src/runtime.rs`: `SAG_MENU`, `SAG_DATA_PROGRESS` (0) / `SAG_DATA_TOTAL` (1) /
+  `SAG_DATA_SLOTS` (2), `SAG_SCREEN_WIDTH/HEIGHT` (176/208),
+  `SAG_SCREEN_INVENTORY_X/Y` (8/126), `SAG_SCREEN_SLOTS` (the five positions
+  above), `SAG_ARROW` ([80, 47, 16, 24]); `progress_fraction` shared with the
+  alloy arrow, `sag_progress_fraction`, `write_menu_data` (16-bit cap, answers
+  whether it changed), `sag_write_data` and `sag_screen_layout` (every machine
+  slot placed, none hidden). Three new tests: the arrow fraction and its
+  clamps, the data write and its wire cap, and the screen layout.
+- `src/support.rs`: `SagMillClick` (`use_item_on` + `use_without_item` ->
+  `open_machine_menu`, sneaking passes) and `SagMillScreen` (`screen` returns
+  the layout for `enderio:sag_mill`; `screen_draw` fills the top-down bar from
+  the data slots). `sag_mill_tick` writes `step.progress` and the recipe's
+  energy into `event.entity.data` each tick through `sag_write_data`.
+  `the_sag_mill_declaration_is_upstreams` now also asserts the container's
+  menu.
+- `src/lib.rs`: the click part and the screen part registered on the SAG
+  mill's block key (the container already declared `menu: Some(SAG_MENU)`).
+- Content: `data/enderio/horizon/menu/sag_mill.json` (5 slots, 2 data slots,
+  results 1-4).
+- `tools/e2e.sh`: leg AI (below) and the SELFTEST relocation to AI.
+- `README.md`: the SAG mill's menu and screen line.
+
+### Recorded deviations
+
+- **The grinding-ball slot and its durability widget are not ported** (no
+  grinding-ball item family), and **the capacitor slot and its energy bar are
+  not ported** (as on the smelter): the menu shows the five machine slots and
+  the player's 36.
+- **The progress bar is a plain filled rectangle** in the arrow's box, not
+  upstream's GUI texture; the activity indicator, redstone picker and IO
+  overlay are not drawn (the same subset as the smelter's screen).
+- **`ctl screen` exposes no data slots**, so the mid-craft advance of the
+  progress data is checked by the read-open screenshot (the partial bar) and by
+  the unit test of the write, not by a parsed data-slot read.
+
+### Red → green (TDD, hosted)
+
+Baseline quoted from the 0.2.23 section: **117 passed** at `7ec3f5b`. RED
+first, with the three new rule bodies stubbed, hosted (run **50495048565**,
+`unit.log` `EXIT:101`): **117 passed; 3 failed** - exactly
+`the_sag_arrow_reads_progress_over_total_and_clamps`,
+`the_sag_menu_data_carries_progress_and_total_capped_to_the_wire` and
+`the_sag_screen_places_every_machine_slot_and_hides_none`; the e2e job was
+skipped by the `needs: ladder` gate. Kept attempts before the green:
+
+- run **50498106011**: red at `fmt` `EXIT:1` (rustfmt diffs applied verbatim).
+- run **50499193101**: ladder red at `unit.log` `EXIT:101`, **119 passed; 1
+  failed** - the pre-existing `the_sag_mill_declaration_is_upstreams` still
+  asserted "the SAG menu is a later family"; it now asserts the declared menu.
+- run **50500315124**: ladder green (**120 passed**), package built and
+  deployed, e2e **FAIL: the SAG mill menu did not open after 4 attempts** -
+  every `ctl interact 56 100 8` answered `block [56, 100, 8] is 11.1 blocks
+  away, out of reach (5.0)` and then 39.9: the leg teleported the player to
+  z 10.5, outside the arena floor (z -8..8 at y 99), so it fell. Harness fix
+  only: the teleport is z 6.5, inside the floor (`tools/` is not packed, so
+  the package bytes did not change).
+
+Green: run **50528721822** - **120 passed, 0 failed**; e2e `PASS` + `EXIT:0`;
+SELFTEST `EXIT:1` (below).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04` (GH
+active 0/20, GH core 99%); run **50528721822** `conclusion=success`. Test
+branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`a676a0fbcf26128bdbe0051e63c8db5a90838468` carried the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **120 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **202,420 B**, version inside `0.2.24`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `5761c4c21ade81e68018b4481765b7d0ed384817009d9b1c241316cec7dbc78d` (both builds and the deployed file) |
+| e2e default (control + A-AI + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the SAG mill menu read 1 powdered coal, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50528721822, leg AI)
+
+```
+== AI: the SAG mill's menu opens, feeds its input and shows the grind ==
+  screen: {"screen":"container","title":[...,{"text":"SAG Mill"}],"machine":[{"slot":300,...},{"slot":301,...},{"slot":302,...},{"slot":303,...},{"slot":304,...}],"menu_slots":41}
+  menu slots: machine 5, player 36
+  input: [{"slot":300,"item":"minecraft:coal","count":1}]
+  SAG menu screenshot: .../sag-ai.png
+  menu output: powdered coal 1, energy 64000 -> 61600, input left 0
+  powdered coal in the player slot 0 after the click: 1
+  powdered coal clicked from the output into the inventory: 1
+```
+
+A right-click opened the 41-slot menu (5 machine slots 300-304 + the player's
+36); a real `ctl click-slot` moved a coal from the player inventory into input
+0; a pushed 64,000 FE ground it for exactly 2,400 FE (61,600 left), producing
+powdered coal and consuming the coal; the output clicked back into the player's
+inventory (slot 0) and the inventory count matches. Every reading is parsed
+(`ctl screen` JSON and the `/enderio energy` chat line); the mid-craft frame
+`sag-ai.png` was read open - title "SAG Mill", coal in the input, four empty
+outputs, the top-down bar partially filled - agreeing with the parsed slots,
+and the bar's data encoding is unit-tested. `SELFTEST=1` inverts the
+powdered-coal assertion after every earlier leg and exits 1 naming it.
+
+Visual: screenshots read-open 10 frame(s), sha256 84dc4572..., 61960192..., a98b0a5e..., f65373f2..., f8ecf79e..., f6ad89e2..., afff651f..., 5036947c..., 0c3bf506..., 8711b481..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **SAG mill menu** (right-click open, 5 machine + 36 player slots, input/output clicks) | **tested** | AI: menu opened with 41 slots, coal clicked into input 0, output clicked into the player's inventory |
+| **SAG mill screen** (layout, top-down progress bar from the data slots) | **tested** | `sag-ai.png` read open (partial bar mid-craft); unit `the_sag_arrow_reads_progress_over_total_and_clamps`, `the_sag_menu_data_carries_progress_and_total_capped_to_the_wire`, `the_sag_screen_places_every_machine_slot_and_hides_none`; support `the_sag_mill_declaration_is_upstreams` |
+| **the grind itself** (match, exact FE, outputs, consume) | **tested** | AI: 2,400 FE spent, powdered coal out, coal consumed; AH (previous section) |
+| grinding-ball slot, its bonuses and durability widget; capacitor slot and energy bar | **not ported** | deviations above (no grinding-ball or capacitor item family) |
+| the SAG mill's own crafting recipe | **not ported** | needs `enderio:void_chassis` + `c:gears/iron` |
+| the rest of the sag_milling family (modded ores, dusts, plant matter) | **not carried** | their input/output items are not in this port |
+
+### Changelog (0.2.24)
+
+> **0.2.24 - the SAG mill's menu and screen.** Right-clicking the SAG mill
+> opens its menu: the input, the four output slots and the player's 36
+> (41 slots), under menu type `enderio:sag_mill` with two data slots (FE
+> consumed, recipe total). The screen places the five machine slots where
+> upstream does and draws a top-down progress bar from the data slots (the
+> grinding-ball and capacitor slots are not ported - no such item family).
+> Proven in game: a coal clicked from the inventory into input 0 ground to
+> powdered coal for exactly 2,400 FE from a pushed 64,000 FE buffer (61,600
+> left), and the output clicked back into the player's inventory; the
+> inverted SELFTEST fails naming the ground coal. Package: **202,420 B**,
+> sha256 `5761c4c21ade81e68018b4481765b7d0ed384817009d9b1c241316cec7dbc78d`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The SAG mill's **grinding ball**: the slot the menu already reserves upstream
+and the bonus family it drives. Why it fits the tier: the menu/machine shape
+is ported; the ball is one more item family plus its power-use and
+chance-multiplier reads in `sag_craft`/`machine_tick` (grinding-ball
+durability in the block entity). In-game assertion: give a grinding ball,
+click it into the ball slot through the SAG menu, grind one coal, and assert
+the FE spent is the recipe cost times the ball's power-use factor and the
+guaranteed output plus the ball's chance multiplier, with the ball's
+durability decreased by exactly one craft; a no-ball control spends the plain
+recipe cost. After it: the Stirling generator (gap 5 continues).
+
+## The SAG mill's grinding ball (0.2.25, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). The SAG mill's **grinding ball**: the ball
+slot the menu reserves upstream, the eight carried ball items, their power-use,
+output and chance multipliers, their durability, and the screen's ball slot.
+Package **0.2.25** (was 0.2.24).
+
+Merge state measured at gate (2026-12-19): registry `main` entry head
+**0.2.24** (`kind = "native-mod"`, owners `["AdLf0208"]`), no open enderio PR -
+so **0.2.25 is unused**. No PR action in this slice; the orchestrator
+publishes. Gate log: `../_shared/evidence/enderio/grindingball-0.2.25/`
+(the licence/dispatch gate lines below).
+
+Gate commands (both exit 0, before any edit):
+
+| Command | Line |
+|---|---|
+| `python3 var/autopilot/licence-gate.py enderio` | `enderio: Unlicense  status=ported -> dispatchable` |
+| `python3 var/autopilot/dispatch-gate.py enderio` | `enderio: registry -> OURS on main (status=ported): publish an Update, never an Add` |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone
+`/tmp/opencode/enderio-grinding/upstream`, deleted after the findings), plus
+the jar's `data/enderio/data_maps/item/grinding_ball.json`:
+
+| Fact | Citation |
+|---|---|
+| A grinding ball is item data: `OutputMultiplier`, `BonusMultiplier`, `PowerUse`, `Durability`; the jar declares 8 Ender IO balls plus vanilla flint (e.g. dark steel 1.35 / 2.0 / 0.7 / 125,000; flint 1.2 / 1.25 / 0.85 / 24,000) | `GrindingBallData.java`; the jar's data map file |
+| The craft's FE cost is `(int) (energy * powerUse)`, the recipe's own cost (2,400) scaled - always, whatever the bonus type | `SagMillingRecipe.getEnergyCost(GrindingBallData)` |
+| The roll runs `outputMultiplier` passes when the bonus multiplies, else one; each present output drops when a draw beats `chance * bonusMultiplier` when the bonus rolls chances, else the plain chance | `SagMillingRecipe.craft` |
+| `BonusType`: `none`, `multiply_output` (the codec default), `chance_only`; `useGrindingBall()` is true for the last two (the ball is claimed and worn only then) | `SagMillingRecipe.BonusType` |
+| The ball is claimed from its slot at a craft's **end** (`consumeInputs`), when no ball is loaded, resetting its wear; the task's cost was already fixed at its start, so the **first** craft with a ball in the slot pays the plain cost | `SagMillBlockEntity.createTask().consumeInputs`; `PoweredCraftingMachineTask.makeProgress` |
+| The loaded ball wears by the FE each tick spent (`grindingBallDamage += energyConsumed`), back to identity at its durability | `SagMillBlockEntity.createTask().makeProgress` |
+| The ball slot is the machine slot after the input and four outputs (menu slot at 122, 39); the loaded ball and its wear save as `GrindingBal` / `GrindingBallDamage` | `SagMillMenu.addSlots`; `SagMillBlockEntity.saveAdditional` |
+
+### The change
+
+- `src/runtime.rs`: `GrindingBall` + `GRINDING_BALLS` (the jar's whole data
+  map, flint included) + `grinding_ball(id)`; `SagBonus` (`named`,
+  `multiplies`, `chances`, `uses_ball`) and `SagRecipe.bonus`;
+  `sag_energy_cost(energy, ball)` (the truncated f32 product, upstream's int
+  cast); `sag_craft(recipe, ball, draw)` now takes the ball; `BallWear`
+  (`remaining_fraction`, `wear`), `claim_ball`, `ball_line`;
+  `SAG_GRINDING_BALL_SLOT` (5), `SAG_SLOTS` 6, the ball's screen position
+  `[122, 39]`, `SAG_TOTAL_KEY` and the ball's saved keys `SAG_BALL_KEY`
+  (`GrindingBal`, upstream's typo kept) / `SAG_BALL_DAMAGE_KEY`.
+- `src/support.rs`: the container is 6 machine slots (the four outputs only
+  are outputs); `read_ball`/`write_ball` save the loaded ball; the tick keeps
+  the craft's effective total (`SAG_TOTAL_KEY`) so a ball can never change a
+  running craft's remaining cost, wears the loaded ball by the FE spent (bonus
+  types that use it), claims one ball at a craft's end, and rolls with the
+  ball the craft started with; `sag_recipe_from_json` reads `bonus`;
+  `/enderio info <machine>` now answers a machine (`Machine:`, `Energy:`
+  and the ball line) where it used to say `No conduit there.`
+- Content: `data/enderio/horizon/menu/sag_mill.json` slots 5 -> 6; the eight
+  ball items (declaration, upstream model/texture under the Unlicense, item
+  definition, lang, creative tab) and their eight shaped recipes (1.21.1
+  `{"tag": …}` keys rewritten to 26.3's `"#tag"` strings - the first run
+  proved the old shape crafts nothing); `sag_milling/sugar_canes.json`.
+- `tools/craft_tier.py`: the eight `ball_<alloy>` cases. `tools/e2e.sh`: leg
+  AJ, the AI menu slot count 5 -> 6, and the SELFTEST comment corrected (AI's
+  inversion precedes AJ's).
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.25).
+
+### Recorded deviations
+
+- **The screen's ball slot is drawn but has no durability widget**: the ball
+  slot is placed where upstream puts it, and the wear reads through
+  `/enderio info` instead of the GUI's `grinding_ball_durability` texture.
+- **The capacitor slot and energy bar are not ported** (as on the smelter).
+- **The ball's own tooltip lines are not carried** (the data-map tooltips are
+  client UI of the filter/tooltip family).
+- **A ball's data lives on the item id in a runtime table**, not in an item
+  data map: the pin has no data-map API, so the jar's file is transcribed
+  into `GRINDING_BALLS` and asserted entry by entry.
+- **The output roll happens at completion**, so a craft retried because the
+  outputs are full re-rolls (the previous section's deviation, unchanged).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.24 section: **120 passed** at `7ec3f5b`. RED
+first, with the eight new rule tests in and their bodies stubbed
+(`grinding_ball` None, the cost plain, `wear` false, `claim_ball` a no-op,
+`ball_line` empty, and `sag_craft` ignoring the ball), hosted (run
+**50543506374**, `unit.log` `EXIT:101`): **120 passed; 8 failed** - exactly
+`the_grinding_ball_table_is_the_jars_data_map`,
+`the_energy_cost_is_the_recipes_times_the_balls_power_use`,
+`a_sag_ball_multiplies_the_output_passes`,
+`a_sag_ball_multiplies_each_outputs_chance`,
+`a_balls_bonus_type_decides_whether_it_applies`,
+`a_ball_wears_by_the_fe_it_spends_and_breaks_at_its_durability`,
+`a_craft_claims_one_ball_only_when_none_is_loaded` and
+`the_ball_line_names_the_loaded_ball_and_its_wear`; the e2e job was skipped by
+the `needs: ladder` gate. Kept attempts before it: run **50541825058** died at
+`fmt` `EXIT:1`; run **50542324842** did not compile (`E0063` a test
+`SagRecipe` literal missing `bonus`); run **50542802594** was red on five of
+the eight because the first red commit already carried the real `sag_craft`
+multiplier (the TDD slip: it was stubbed and the red re-run before any
+green); run **50544947914** died at `fmt` `EXIT:1` again.
+Green: **130 passed, 0 failed** (run **50562659322**).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full run=50562659322
+runner_label=ubuntu-24.04` (GH active 18/20, GH core 82%). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`c23f8ceeaccbe0d810f7d9d4c090cfc7c261326a` carried the exact slice bytes
+(`run.json` head sha).
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **130 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **228,645 B**, version inside `0.2.25`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `da80f6a3a5bdbf90758b1fbe5c8765f44081b89cfb03c33a14d8c81690b2c452` (both builds and the deployed file) |
+| e2e default (control + A-AJ + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 11 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the SAG mill menu read 1 powdered coal, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+Kept e2e attempts before the green: run **50547378928** (ladder green,
+package built) failed at `ball_conductive_alloy: ingredients were not
+consumed` - the carried 1.21.1 recipe key shape; run **50550416402** failed at
+`the balled grind left 61600 FE, expected 62320` - the harness asserted the
+ball's discount on the first craft, while upstream claims the ball at a
+craft's end (the assertion was corrected to the upstream sequence: first
+craft plain, second 1,680); its first attempt also hit the pre-existing
+conduit-screen aim flake at leg U, and the failed e2e job was rerun on the
+same bytes; run **50561106458** failed at `the sugar crafts left 51520 FE,
+expected 49840` - the sugar loop broke early when one craft rolled more than
+its baseline (fixed to a +4 delta per craft).
+
+### In game at this pin (run 50562659322, leg AJ)
+
+```
+== AJ: a grinding ball scales the cost, the chances and wears by the craft ==
+  grinding balls clicked into slot 305: 24
+  first grind (ball claimed at its end): powdered coal 2; energy 64000 -> 61600; balls left 23
+  second grind with the ball: powdered coal 3; energy 61600 -> 59920
+  Machine: enderio:sag_mill
+  Grinding ball: enderio:dark_steel_grinding_ball worn 1680/125000 (123320 FE left)
+  no-ball control: powdered coal 1; energy 64000 -> 61600
+  sugar after craft 1: 4 (was 0, >= 4)
+  sugar after craft 2: 12 (was 4, >= 8)
+  sugar after craft 3: 16 (was 12, >= 16)
+  sugar after craft 4: 20 (was 16, >= 20)
+  sugar after craft 5: 24 (was 20, >= 24)
+  sugar after craft 6: 28 (was 24, >= 28)
+  Grinding ball: enderio:dark_steel_grinding_ball worn 11760/125000 (113240 FE left)
+```
+
+The accepted log is
+`../_shared/evidence/enderio/grindingball-0.2.25/e2e-hosted-50562659322.log`.
+
+Every reading is parsed: the menu slots and ball counts are `ctl screen`
+JSON, the ball counts `ctl container`, the energy the `/enderio energy` chat
+line, and the ball line the `/enderio info` chat reply. The first grind spends
+the plain 2,400 (the ball is claimed at the craft's end, upstream's order)
+and the second exactly 1,680 = 2,400 x 0.7, wearing the ball 1,680 of its
+125,000; the no-ball control spends 2,400; the six sugar-cane crafts each
+cost 1,680 and yield at least 4 sugar because the 2.0 chance multiplier turns
+the two 0.5 outputs into certain drops. `SELFTEST=1` inverts AI's earlier
+assertion (which precedes AJ) and exits 1 naming it.
+
+Visual: screenshots read-open 11 frame(s), sha256 550392eb..., ab5b797f..., 5b31a51a..., 44cb1222..., 565c6272..., b530e674..., b5211e48..., 1a9e139b..., 848b5490..., 78438117..., e208bc01..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full run=50562659322 runner_label=ubuntu-24.04); single backend: no other backend tried
+
+The 11 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50562659322/`, read-open against each
+leg's parsed assertions, then deleted with the sha256 manifest and verdict
+kept): `sag-aj.png` shows the SAG menu with 23 balls in the ball slot, an
+output of powdered coal, `Energy: 59920/64000 FE` and the wear line -
+agreeing with AJ; `sag-ai.png` the mid-craft menu bar; `sag-ah.png` the mill
+front with 59,200 FE; `alloy-ag.png` the smelter menu mid-craft; and the
+conduit, bank, tank, facade and screen frames agree with their legs.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **grinding-ball data map** (9 entries, jar values) | **tested** | unit `the_grinding_ball_table_is_the_jars_data_map`; support `every_carried_grinding_ball_recipe_makes_a_declared_ball` |
+| **power-use on the craft cost** | **tested** | unit `the_energy_cost_is_the_recipes_times_the_balls_power_use` (1,680 / 840 / 2,712 and 84 ticks); AJ second grind 61,600 -> 59,920 |
+| **output-pass and chance multipliers, bonus types** | **tested** | unit `a_sag_ball_multiplies_the_output_passes`, `a_sag_ball_multiplies_each_outputs_chance`, `a_balls_bonus_type_decides_whether_it_applies`; AJ six sugar-cane crafts >= 4 each |
+| **durability and wear** | **tested** | unit `a_ball_wears_by_the_fe_it_spends_and_breaks_at_its_durability`; AJ info line `worn 1680/125000 (123320 FE left)` |
+| **claim at a craft's end / saved ball** | **tested** | unit `a_craft_claims_one_ball_only_when_none_is_loaded`; AJ first grind claims (24 -> 23), second uses it; support `the_saved_grinding_ball_round_trips_and_a_damaged_id_reads_as_none` |
+| **the eight ball recipes** | **tested** | AJ `craft_tier.py ball_<alloy>` x8, 24 balls each with ingredients consumed |
+| **menu/screen ball slot** | **tested** | AJ menu slot 305 click; AI `menu slots: machine 6`; frame `sag-aj.png` |
+| the durability widget, capacitor slot/energy bar, ball tooltips | **not ported** | deviations above |
+| the rest of the sag_milling family (modded ores, dusts, plant matter) | **not carried** | their input/output items are not in this port |
+
+### Upstream defect check
+
+No upstream defect found in this family: the cost scaling, the pass and
+chance multipliers, the end-of-craft claim and the wear are upstream's own
+rules, ported as written. The 1.21.1 recipe key shape in the carried files is
+a version-shape issue (fixed here to 26.3's strings), not an upstream defect.
+
+### Changelog (0.2.25)
+
+> **0.2.25 - the SAG mill's grinding ball.** The ball slot is the mill's sixth
+> machine slot, and eight carried grinding-ball items (plus vanilla flint) ride
+> the jar's own data map: a loaded ball scales the craft's FE cost by its power
+> use, rolls its output passes and each output's chance by its multipliers
+> (per the recipe's bonus type), and wears by the FE spent until its durability
+> is gone. A ball is claimed at a craft's end, as upstream, so the first craft
+> after loading one pays the plain cost. `/enderio info <machine>` now reads a
+> machine's energy and ball back. Proven in game: 24 dark steel balls clicked
+> through the menu into the ball slot, the first coal grind 2,400 FE and the
+> second exactly 1,680, the info line `worn 1680/125000 (123320 FE left)`, a
+> no-ball control at 2,400, and six sugar-cane crafts each yielding the 4 sugar
+> the 2.0 chance multiplier guarantees.
+
+## Next slice
+
+The **Stirling generator** - gap 5 continues, the next machine family: a
+generator that turns a burnable fuel into FE, filling its buffer and pushing to
+neighbours. Why it fits the tier: a block entity + energy buffer + tick on the
+same `machines` shape the smelter and mill proved. In-game assertion: place the
+generator beside the capacitor bank, put a coal in it through `ctl container`,
+and assert the bank's `/enderio energy` line rises by exactly the jar's
+per-tick generation until the coal is consumed, while a generator with no fuel
+generates nothing.
+
+## The Stirling generator (0.2.26, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 5 continues: the **Stirling generator**,
+the third machine - a fuel slot, a 64,000 FE output-only buffer, and a tick that
+burns furnace fuel into the buffer and pushes it into the energy handlers beside
+it. Package **0.2.26** (was 0.2.25).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.25** (`kind = "native-mod"`, owners `["AdLf0208"]`), no open enderio PR -
+so **0.2.26 is unused**. No PR action in this slice; the orchestrator publishes.
+
+Gate commands (both exit 0, before any edit):
+
+| Command | Line |
+|---|---|
+| `python3 var/autopilot/licence-gate.py enderio` | `enderio: Unlicense  status=ported -> dispatchable` |
+| `python3 var/autopilot/dispatch-gate.py enderio` | `enderio: registry -> OURS on main (status=ported): publish an Update, never an Add` |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone
+`/tmp/opencode/enderio-stirling/upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| 64,000 uI capacity, 40 uI/t production, burn speed 0.375, fuel efficiency base 80 % | `config/machines/common/EnergyConfig.java` (`stirlingGenerator` rows) |
+| One fuel slot (a burnable item without a crafting remainder), a capacitor slot and an output-only buffer | `StirlingGeneratorBlockEntity.createInventoryLayout`; `EnergyIOMode.Output` |
+| While burning it spends one burn tick and adds the generation rate; it takes fuel only when idle and not full | `StirlingGeneratorBlockEntity.serverTick` |
+| Burn ticks = `floor(furnaceBurnTime * burnSpeed * efficiency)`; coal's 1,600 furnace ticks last 480 | `serverTick`; the `stirling` numbers above |
+| Every tick an output machine distributes its whole buffer evenly over adjacent energy receivers | `PoweredMachineBlockEntity.distributeResources`; `TransferUtil.distributeEnergyEvenly` |
+| The menu has the fuel slot (80, 34), a capacitor slot (12, 60), the player inventory (8, 84) and a burn-progress sync slot; the screen is 176 x 166 with a bottom-up burn widget at (80, 52) | `StirlingGeneratorMenu.addSlots`; `StirlingGeneratorScreen` |
+| The block is a `ProgressMachineBlock`: `strength(2.5f, 8)`, `facing` from the placer's opposite, plus a `powered` state | `EIOBlocks.progressMachine`; `MachineBlock`; `ProgressMachineBlock` |
+
+### The change
+
+- `src/runtime.rs`: the Stirling constants (`STIRLING_FUEL_SLOT`, `STIRLING_SLOTS`,
+  `STIRLING_GENERATOR_CAPACITY`, `STIRLING_GENERATION`, `STIRLING_BURN_SPEED`,
+  `STIRLING_FUEL_EFFICIENCY`, the three saved keys), `stirling_burn_ticks`,
+  `StirlingTick` + `stirling_tick` (generation before intake, the buffer cap,
+  the ignite-at-exhaustion order) and `energy_share` (upstream's even split over
+  the receivers left). Four new tests: the coal's 480 ticks and 19,200 FE, the
+  ignite-only-when-idle rule, the buffer cap and the even split.
+- `src/support.rs`: `enderio:stirling_generator`, its 1-slot fuel container, its
+  64,000 FE output-only buffer, the placement-facing part, the ticking part and
+  `stirling_generator_tick` (burn -> ignite -> push); `push_energy` offers each
+  adjacent `ENERGY` handler its even share in a transaction, as the energy
+  conduit moves FE.
+- `src/lib.rs`: the block entity type, container, energy buffer, facing part and
+  ticking part.
+- Content: the `enderio:stirling_generator` block (stone template, 2.5/8.0,
+  `facing`), its blockstate/model/item definition, the carried front texture,
+  lang, self-drop loot, creative tab.
+- `tools/e2e.sh`: leg AK (below) and the PASS line.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.26).
+
+### Recorded deviations
+
+- **The capacitor is not ported.** Upstream's `CapacitorSupport.REQUIRED` means
+  its Stirling generator is inert with no capacitor (capacity, generation and
+  efficiency all scale from the capacitor's modifier, which is 0 without one).
+  This port has no capacitor item family, so the machine runs at the config's
+  base (capacitor level 1) values: 64,000 FE, 40 FE/t, 80 % efficiency.
+- **The menu and screen are not ported** (upstream's fuel/capacitor slots, burn
+  progress widget and energy widget): `ctl container` and `/enderio energy` are
+  the readout.
+- **The `powered` block state is not ported** (as on the smelter and the mill):
+  the model is the inactive front; the animated active front is not carried.
+- **The fuel slot's predicate is not enforced** (the pin has no per-slot
+  `may_place`): the tick reads any item's burn time and ignores a non-fuel; the
+  crafting-remainder half of upstream's predicate is not handled.
+- **The generator's own crafting recipe is not carried**: it needs
+  `enderio:void_chassis` and `c:gears/iron`, which this port does not have.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.25 section: **130 passed** at `7ec3f5b`. RED first
+with the four new rule tests in and their bodies stubbed (`stirling_burn_ticks`
+0, `stirling_tick` the identity, `energy_share` 0), hosted (run **50566717431**,
+`unit.log` `EXIT:101`): **130 passed; 4 failed** - exactly
+`a_stirling_coal_burns_for_the_jars_ticks_and_makes_the_jars_energy`,
+`the_stirling_generator_ignites_one_fuel_and_only_when_idle`,
+`the_stirling_generator_buffer_caps_at_its_capacity` and
+`the_stirling_generator_shares_its_buffer_evenly`; the e2e job was skipped by
+the `needs: ladder` gate. The red stub generated one `unused variable:
+fuel_burn` warning (the green body uses it; green is warning-free).
+
+Kept attempt before the green: run **50568318474** died at `fmt` `EXIT:1` (one
+rustfmt diff: the `stored_duration` call wraps its arguments, not after `=`).
+
+Green: run **50569021796** - **135 passed, 0 failed, 0 warnings**.
+
+### Ladder (pin `7ec3f5b`, hosted, push-triggered run 50569021796)
+
+`ROUTE_BACKEND=github ROUTE_KIND=full ROUTE_RUNNER_LABEL=ubuntu-24.04`
+(`ROUTE_RATIONALE=github primary (pipeline order: 1 GitHub Actions, 2
+Cloudflare Builds, 3 Sengi, 4 Groundbox, 5 CircleCI; GH active 18/20, GH core
+92%)`; the run was pushed by `prepare`, so no dispatch was needed). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`a81f0acdd11bb6c0c125043b49abff348fc2e47b` carried the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **135 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **235,604 B**, version inside `0.2.26`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `2ae2faac77cbcfef290b48e31fe4613f53804ed4469b724c4e38d8d588828d01` (both builds and the deployed file) |
+| e2e default (control + A-AK + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 12 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the SAG mill menu read 1 powdered coal, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50569021796, leg AK)
+
+```
+== AK: the Stirling generator burns coal into the bank beside it ==
+  Stirling generator state: enderio:stirling_generator[facing=north]
+  bank before: 0 FE
+  bank after ignition: 0 FE, 100 ticks later: 4160 FE
+  bank after one coal: 19200 FE; generator buffer: 0; coal left: 0; no-fuel control bank: 0
+  bank 100 ticks after the coal: 19200 FE
+  Stirling screenshot: .../stirling-ak.png
+```
+
+Every reading is parsed: the bank's and the generator's buffers are the
+`/enderio energy` chat line, the coal count is `ctl container`. One coal burned
+for exactly 19,200 FE = 480 ticks x 40 (the mid-burn delta 4,160 is a multiple
+of 40), the generator's buffer ended empty (the whole buffer is pushed each
+tick), the coal was consumed, and the bank did not rise after the burn. The
+unfuelled generator's bank stayed 0 over the same time (the differential); the
+burn spends the coal at ignition, so the end-state 19,200 is the exact
+per-tick-total assertion.
+
+Visual: screenshots read-open 12 frame(s), sha256 29c9fa57..., a1a8eda6..., d2e7648f..., 8fe4f0c1..., cd00868b..., 537641dc..., 602113a4..., 083bd2c3..., 69f98019..., aea9e8b9..., afa27ecf..., d01b7e98..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_BACKEND=github kind=full runner_label=ubuntu-24.04; push-triggered run 50569021796, no dispatch needed); single backend: no other backend tried
+
+The 12 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50569021796/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `stirling-ak.png` shows the generator front and the
+bank beside it with the chat lines `Energy at 73,100,8: 19200/500000 FE`,
+`Energy at 72,100,8: 0/64000 FE`, `Energy at 77,100,8: 0/500000 FE` and the
+repeat `19200/500000` - agreeing with AK; `sag-aj.png` the balled mill menu with
+its wear line; `sag-ai.png` the mid-craft bar; `alloy-ag.png` the smelter menu
+mid-craft; `alloy-ae/af.png` the smelter energies 62,400 and 60,800;
+`bundle-ad.png` the bundle's multi-kind info; `energy-y.png` the conduit's 4,000
+FE push and its refusal; `facade-aa.png`, `fluid-z.png`, `screen-t.png` and
+`sag-ah.png` agree with their legs.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **Stirling generator block/item, fuel slot, 64,000 FE output-only buffer** (this slice) | **tested** | AK: placed, fed, bank 0 -> 19,200, generator buffer read 0; support `the_stirling_generator_declaration_is_upstreams` |
+| **burn rule** (furnace burn time x 0.375 x 0.8, 40 FE per tick, cap 64,000) | **tested** | unit `a_stirling_coal_burns_for_the_jars_ticks_and_makes_the_jars_energy`, `the_stirling_generator_ignites_one_fuel_and_only_when_idle`, `the_stirling_generator_buffer_caps_at_its_capacity`; AK 19,200 total |
+| **energy push to neighbours** (whole buffer, even split) | **tested** | unit `the_stirling_generator_shares_its_buffer_evenly`; AK bank 19,200 with the buffer 0 |
+| **no-fuel control** | **tested** | AK: the second generator's bank 0 over the same time |
+| **stop at exhaustion** | **tested** | AK: no rise in the 100 ticks after the coal |
+| capacitor slot, its scaling, the menu/screen, the `powered` state, the fuel predicate's remainder half | **not ported** | deviations above |
+| the generator's own crafting recipe | **not ported** | needs `enderio:void_chassis` + `c:gears/iron` |
+
+### Upstream defect check
+
+No upstream defect found in this family: the burn maths, the generation-before-
+intake order, the ignite-at-exhaustion order and the even distribution are
+upstream's own rules, ported as written (the capacitor deviation is a missing
+item family, not a defect fix).
+
+### Changelog (0.2.26)
+
+> **0.2.26 - the Stirling generator.** The third machine: one fuel slot, a
+> 64,000 FE buffer that only gives energy out, and a tick that burns any
+> furnace fuel for `floor(burnTime x 0.375 x 0.8)` ticks (coal: 480), makes 40
+> FE per burning tick and pushes the whole buffer into every adjacent energy
+> handler, evenly. Proven in game: a coal beside a capacitor bank filled it to
+> exactly 19,200 FE (480 x 40) in multiples of 40 per tick and then stopped,
+> while an unfuelled generator left its bank at 0. Not ported: the capacitor
+> (upstream requires one), the menu and screen, the `powered` state. Package:
+> **235,604 B**, sha256
+> `2ae2faac77cbcfef290b48e31fe4613f53804ed4469b724c4e38d8d588828d01`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The Stirling generator's **menu and screen** - the same shape the alloy
+smelter's (0.2.22) and SAG mill's (0.2.24) proved: upstream's
+`StirlingGeneratorMenu` (the fuel slot at 80, 34, the capacitor slot at 12, 60,
+the player inventory at 8, 84, a burn-progress sync slot) and its 176 x 166
+screen with the bottom-up burn widget at (80, 52) and the energy widget. Why it
+fits the tier: a menu/screen on an existing block entity, `machines` work under
+the same `deep` row. In-game assertion: right-click the generator, click a coal
+into the fuel slot through `ctl screen`, assert the burn widget's data slot
+advances and the machine slots read the fuel, then read the bank's energy rise;
+the SELFTEST inverts the burn assertion. After it: the capacitor family (which
+would let the generator match upstream's required-capacitor behaviour).
+
+## The Stirling generator's menu and screen (0.2.27, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 5 continues: the **Stirling generator's
+menu and screen**, the same shape the alloy smelter's (0.2.22) and the SAG
+mill's (0.2.24) proved. Package **0.2.27** (was 0.2.26).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.25** (`kind = "native-mod"`, owners `["AdLf0208"]`) and one open PR,
+**#3174 "Update enderio 0.2.26"** (`submit/enderio-0.2.26`, OPEN, not merged) -
+so **0.2.26 is carried and 0.2.27 is unused**. Gate log:
+`../_shared/evidence/enderio-stirling-menu-0.2.27/gate.log`. No PR action in
+this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, shallow clone
+`/tmp/opencode/enderio-stirling-menu/upstream`, deleted after the findings):
+
+| Fact | Citation |
+|---|---|
+| The menu adds the capacitor slot at (12, 60), the fuel slot at (80, 34) and the player inventory at (8, 84) | `StirlingGeneratorMenu.addSlots` |
+| One data slot: `FloatSyncSlot.readOnly(blockEntity::getBurnProgress)` | `StirlingGeneratorMenu` |
+| `getBurnProgress()` = `burnDuration != 0 ? burnTime / (float) burnDuration : 0` | `StirlingGeneratorBlockEntity.getBurnProgress` |
+| The screen is 176 x 166; `ProgressWidget.BottomUp` 14 x 14 at (80, 52), filling the **bottom** `height * progress` | `StirlingGeneratorScreen.init`; `ProgressWidget.BottomUp.renderWidget` |
+| The capacitor energy widget (16, 14, 9, 42) renders only when a capacitor is installed; the redstone picker, activity widget and IO overlay are client widgets | `StirlingGeneratorScreen.init` |
+
+### The change
+
+- `src/runtime.rs`: `STIRLING_MENU`, `STIRLING_DATA_BURN`/`_DURATION`/`_SLOTS`,
+  `STIRLING_SCREEN_WIDTH/HEIGHT` (176/166), `STIRLING_SCREEN_INVENTORY_X/Y`
+  (8/84), `STIRLING_SCREEN_SLOTS` (`[[80, 34]]`), `STIRLING_BURN`
+  ([80, 52, 14, 14]), `stirling_burn_fraction` (upstream's `getBurnProgress`,
+  clamped), `stirling_write_data` (16-bit wire) and `stirling_screen_layout`.
+  Three new tests: the fraction and its clamps, the data write and its wire
+  cap, and the screen layout.
+- `src/support.rs`: the container names `STIRLING_MENU`; `StirlingGeneratorClick`
+  (`use_item_on` + `use_without_item` -> `open_machine_menu`, sneaking passes);
+  `StirlingGeneratorScreen` (`screen` returns the layout for
+  `enderio:stirling_generator`; `screen_draw` fills the burn widget bottom-up
+  from the data slots); `stirling_generator_tick` writes the burn data each
+  tick through `stirling_write_data`; `/enderio info` handles the Stirling too
+  (`Machine:`, `Energy:` and a `Burn: <left>/<duration> ticks` line read from the
+  saved keys the data slots carry), so the data-slot values are parsed in game;
+  `the_stirling_generator_declaration_is_upstreams` now asserts the menu.
+- `src/lib.rs`: the click part and the screen part registered on the Stirling's
+  block key.
+- Content: `data/enderio/horizon/menu/stirling_generator.json` (1 slot, 2
+  data slots).
+- `tools/e2e.sh`: leg AL (below) and the SELFTEST burn inversion.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.27).
+
+### Recorded deviations
+
+- **The capacitor slot, its energy bar and its generation/efficiency scaling
+  are not ported** (no capacitor item family): the menu shows the fuel slot and
+  the player's 36; the screen draws the burn widget only.
+- **The redstone picker, activity indicator and IO overlay are not drawn**
+  (the same subset as the smelter's and the mill's screens), and the burn
+  widget is a plain filled rectangle, not upstream's GUI texture sprite.
+- **Upstream syncs one float; the pin's menu data is int.** The same two
+  fields (burn ticks left, the fuel's duration) cross as two ints and the
+  client recomputes the exact same fraction.
+- **`ctl screen` exposes no data slots**, so the burn data advance is asserted
+  by the `/enderio info` `Burn:` line (the same saved values the tick writes to
+  the data slots), by the unit test of the write, and by the read-open frame of
+  the widget (which draws from the data slots).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.26 section: **135 passed** at `7ec3f5b`. RED
+first with the three new rule tests in and their bodies stubbed
+(`stirling_burn_fraction` 0.0, `stirling_write_data` false,
+`stirling_screen_layout` empty), hosted (run **50573714681**, `unit.log`
+`EXIT:101`): **135 passed; 3 failed** - exactly
+`the_stirling_burn_fraction_reads_remaining_over_duration_and_clamps`,
+`the_stirling_menu_data_carries_burn_and_duration_capped_to_the_wire` and
+`the_stirling_screen_places_the_fuel_slot_and_hides_none`; the e2e job was
+skipped by the `needs: ladder` gate. The red stub generated five
+`unused variable` warnings (the green bodies use them; green is warning-free).
+
+Kept attempts before the green:
+
+- run **50574658966**: red at `fmt` `EXIT:1` (rustfmt import diffs in
+  `src/lib.rs` and `src/support.rs`, applied verbatim).
+- run **50575334976**: ladder red at `clippy.log` `EXIT:101` - `unused import:
+  STIRLING_MENU` (fixed by using the bare name in the container, as `SAG_MENU`)
+  and `clippy::assertions_on_constants` on the widget bound (moved to a const
+  assert beside the constant). `unit.log` was already 138 passed.
+- run **50575717682**: ladder green, e2e red -
+  `FAIL: the coal did not ignite ({"ok":true,"ticks":7570}` / `307/480)`: the
+  `stirling_burn` helper captured `ctl wait`'s JSON into the burn value, so the
+  retry loop never matched and the parse was a two-line string. Harness fix
+  only (`ctl wait 2 >/dev/null`); `tools/` is not packed, so the package bytes
+  did not change.
+
+Green: run **50577401889** - **138 passed, 0 failed, 0 warnings**; e2e `PASS` +
+`EXIT:0`; SELFTEST `EXIT:1` (below).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
+(`ROUTE_RATIONALE=github primary (pipeline order: 1 GitHub Actions, 2
+Cloudflare Builds, 3 Sengi, 4 Groundbox, 5 CircleCI; GH active 16/20, GH core
+92%)`); run **50577401889** `conclusion=success`. Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`c345261857f8921f436bbbcf0cb14d99546c3744` carried the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **138 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **237,379 B**, version inside `0.2.27`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `ad8cb2486e1e095a92b530b561feae0578466353f5eb2b695d4599b31aab3d43` (both builds and the deployed file) |
+| e2e default (control + every leg A-AL + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 13 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the SAG mill menu read 1 powdered coal, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50577401889, leg AL)
+
+```
+== AL: the Stirling generator's menu opens, takes coal and its burn data advances ==
+  screen: {"screen":"container","title":[{"bold":false,"color":null,"italic":false,"text":"Stirling Generator"}],"machine":[{"slot":300,"item":null,"count":null}],"menu_slots":37}
+  menu slots: machine 1, player 36
+  burn data right after the click: 478/480
+  burn data 200 ticks later: 274/480
+  Stirling menu screenshot: .../stirling-al.png
+  fuel slot while burning: minecraft:coal 1
+  bank after the menu burn: 12920 FE
+```
+
+A right-click opened the 37-slot menu (one machine slot 300 + the player's
+36); a real `ctl click-slot` moved a coal from the player inventory into the
+fuel slot; the burn data read `478/480` right after ignition and `274/480`
+200 ticks later (204 burn ticks elapsed), so the burn advances; the fuel slot
+read the held coal back while the first burned; and the bank beside it reached
+**12,920 FE = 323 x 40**. Every reading is parsed (`/enderio info`'s `Burn:`
+line, `ctl screen` JSON and `/enderio energy`'s chat line). The mid-burn frame
+`stirling-al.png` was read open - title "Stirling Generator", the coal in the
+fuel slot, the bottom-up orange burn widget at ~57 % (274/480), chat
+`Burn: 274/480 ticks`, `Energy: 0/64000 FE` - agreeing with the parsed values.
+`SELFTEST=1` inverts the burn assertion after every earlier leg; the run stops
+at AI's inversion first (as in every prior slice's SELFTEST log) and exits 1.
+
+Visual: screenshots read-open 13 frame(s), sha256 0f8172e1..., 256d38b0..., bdd3458f..., a5e89a5a..., f42a6fc5..., be5ca85b..., 7edaa0a2..., 9acd99f4..., 1bae0ade..., 6fc09856..., e31bb5fa..., 36c77d5f..., 34d61d59..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+The 13 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50577401889/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `stirling-al.png` shows the Stirling menu with the
+coal in its fuel slot, the ~57 % bottom-up burn bar and `Burn: 274/480 ticks`,
+agreeing with AL; `stirling-ak.png` the generator front and the bank
+(`19200/500000` beside `0/64000` and the control `0/500000`); `sag-ah.png` the
+mill at `59200/64000`; `sag-ai.png` the SAG menu mid-craft with its partial
+top-down bar; `sag-aj.png` the balled mill with 23 balls and `worn
+1680/125000`; `alloy-ae/af/ag.png` the smelter energies 62,400 and 60,800 and
+its mid-craft menu; `bundle-ad.png` the bundle's eight info lines and 2,000 mB;
+`energy-y.png` the 4,000 FE push and the refusal; `facade-aa.png`,
+`fluid-z.png`, `screen-t.png` agree with their legs.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **Stirling menu** (right-click open, 1 fuel slot + 36 player, coal click, fuel read-back) | **tested** | AL: 37 slots opened, coal clicked in, slot 300 read `minecraft:coal 1` while burning; support `the_stirling_generator_declaration_is_upstreams` |
+| **Stirling screen** (layout, bottom-up burn widget from the data slots) | **tested** | `stirling-al.png` read open (partial bottom-up bar at 274/480); unit `the_stirling_burn_fraction_reads_remaining_over_duration_and_clamps`, `the_stirling_screen_places_the_fuel_slot_and_hides_none` |
+| **burn data slots** (burn ticks left + duration, 16-bit wire) | **tested** | unit `the_stirling_menu_data_carries_burn_and_duration_capped_to_the_wire`; AL `478/480` -> `274/480` parsed |
+| **the burn itself** (480 ticks, 40 FE/t, cap, stop) | **tested** | AK (previous section); AL bank 12,920 = 323 x 40 |
+| capacitor slot, its scaling and energy bar; redstone picker; activity indicator; IO overlay | **not ported** | deviations above |
+| the generator's own crafting recipe | **not ported** | needs `enderio:void_chassis` + `c:gears/iron` |
+
+### Upstream defect check
+
+No upstream defect found in this family: the slot positions, the 176 x 166
+size, the bottom-up widget's semantics (the bottom `height * progress` of the
+remaining burn) and `getBurnProgress`'s `burnTime / burnDuration` are
+upstream's own rules, ported as written. The one representation difference
+(one float sync slot versus two int data slots) is a pin constraint, recorded
+as a deviation.
+
+### Changelog (0.2.27)
+
+> **0.2.27 - the Stirling generator's menu and screen.** Right-clicking the
+> generator opens its menu: the fuel slot and the player's 36 (37 slots),
+> under menu type `enderio:stirling_generator` with two data slots (burn ticks
+> left, the fuel's duration). The screen places the fuel slot where upstream
+> does and draws upstream's bottom-up burn widget from the data slots (the
+> capacitor slot, its energy bar and its scaling are not ported - no capacitor
+> item family). Proven in game: a coal clicked from the inventory into the
+> fuel slot ignited a 480-tick burn whose data read 478/480 and then 274/480
+> 200 ticks later, the fuel slot read the held coal back while burning, and
+> the bank beside it reached 12,920 FE (a multiple of the 40 per tick); the
+> inverted SELFTEST fails naming the SAG menu. Package: **237,379 B**, sha256
+> `ad8cb2486e1e095a92b530b561feae0578466353f5eb2b695d4599b31aab3d43`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **capacitor family** - the gap every machine records ("the capacitor is not
+ported", `CapacitorSupport.REQUIRED` upstream): a capacitor item with its
+energy modifiers, the capacitor slot in the smelter/mill/generator menus and
+their energy bars, and the Stirling's capacity/generation/efficiency scaling.
+Why it fits the tier: item family + one menu slot + a modifier read, `machines`
+work under the same `deep` row. In-game assertion: give an octadic capacitor,
+click it into the Stirling menu's capacitor slot (menu slot 301), burn one coal
+and assert the bank's total is the base 19,200 FE times the capacitor's
+generation modifier (read from `/enderio info`'s `Energy:` capacity line rising
+above 64,000), while the un-capacitored control still makes exactly 19,200; the
+energy bar renders in the frame. After it: the `powered` block state and the
+active front model.
+
+## The capacitor family (0.2.28, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 6: the **capacitor family** - the
+capacitor items with their energy modifiers, the capacitor slot in the alloy
+smelter's, SAG mill's and Stirling generator's menus, their energy bars, and the
+Stirling's capacity/generation/efficiency scaling. Package **0.2.28**
+(was 0.2.27).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.26** (`kind = "native-mod"`, owners `["AdLf0208"]`, entry sha
+`47ada1b9…`), no open `submit/enderio-*` PR, and release **enderio-0.2.27
+already exists** on `AdLf0208/ender_io` - so 0.2.27 is carried and 0.2.28 is
+unused. Gate log: `../_shared/evidence/enderio-capacitor-0.2.28/gate.log`. No
+PR action in this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cac`, the clone at `ports/_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| Three fixed capacitors: `basic_capacitor` (data base 1), `double_layer_capacitor` (2), `octadic_capacitor` (3); `loot_capacitor` rolls random modifiers | `init/EIOItems.java`; `content/capacitors/LootCapacitorItem` |
+| `CapacitorData.simple(base)`: every modifier (energy capacity, energy use, fuel efficiency, burning energy generation) reads the same base unless specialized | `api/capacitor/CapacitorData.getModifier` |
+| Scaling classes: `LinearScalable` (`base * level`), `QuadraticScalable` (`base * level^2`), `SteppedScalable` (`base + step * level`), `FixedScalable` | `api/capacitor/*.java` |
+| The Stirling's buffer = `Quadratic(ENERGY_CAPACITY, 64,000)`, its fuel efficiency = `Stepped(FUEL_EFFICIENCY, 80, 20)`, its generation = `Linear(BURNING_ENERGY_GENERATION, 40)`; `CapacitorSupport.REQUIRED` | `content/machines/stirling_generator/StirlingGeneratorBlockEntity.java` |
+| The alloy smelter's and SAG mill's buffer and FE use are both `Quadratic`, `REQUIRED` | `AlloySmelterBlockEntity.java`, `SagMillBlockEntity.java` |
+| Burn ticks = `floor(burningTime * burnSpeed * efficiency/100)` in f32 | `StirlingGeneratorBlockEntity.serverTick` |
+| Capacitor slot positions: Stirling (12, 60), smelter (8, 89), SAG (8, 89) - the first machine slot upstream; the energy widgets: Stirling (16, 14) 9 x 42, smelter/SAG (7, 27) | `StirlingGeneratorMenu.addSlots`, `AlloySmelterMenu.addSlots`, `SagMillMenu.addSlots`; `StirlingGeneratorScreen.init`, `AlloySmelterScreen.init`, `SagMillScreen.init` |
+| `EnergyConfig`: Stirling capacity 64,000, production 40, burn speed 0.375, efficiency base 80, step 20 | `config/machines/common/EnergyConfig.java` |
+
+### The change
+
+- `src/runtime.rs`: `CAPACITORS`, `capacitor_level` (item id -> level),
+  `capacitor_quadratic`/`_linear`/`_stepped` (upstream's three scalables),
+  `energy_permille`/`energy_bar_fraction` (the bar crosses stored/capacity in
+  per-mille: the pin's menu data is 16-bit and 576,000 FE does not fit),
+  `StirlingStats`, `stirling_stats`, `stirling_burn_ticks_for`,
+  `stirling_tick_with`; `STIRLING_CAPACITOR_SLOT`, `ALLOY_CAPACITOR_SLOT`,
+  `SAG_CAPACITOR_SLOT` and the slot counts +1; `ALLOY_/SAG_/STIRLING_DATA_ENERGY`
+  and the write functions' third value; the three energy bar boxes; the screen
+  layouts gain upstream's capacitor position.
+- `src/support.rs`: `capacitor_at` (the slot's item id -> level), the three
+  containers declare the capacitor slot (not an automation input), the three
+  ticks read the capacitor (Stirling: capacity/generation/efficiency; smelter
+  and mill: quadratic FE use), `/enderio info` prints the Stirling's own
+  `Energy: <held>/<scaled capacity> FE`, `Generating:` and `Efficiency:` lines,
+  and each screen draws the bottom-up energy bar from its data slot.
+- Content: the three capacitor items (`data/enderio/horizon/item/`), their item
+  definitions, models, upstream textures and lang, in the creative tab; the
+  double-layer and octadic recipes; the three menu JSONs (5/7/2 slots, 3 data
+  slots).
+- `tools/e2e.sh`: leg AM and the SELFTEST inversion; the machine-slot counts of
+  AG/AI/AL (5/7/2); `tools/craft_tier.py`: the two capacitor craft cases.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` (description), `Cargo.toml`
+  (0.2.28).
+
+### Recorded deviations
+
+- **No capacitor keeps the base values** (capacity 64,000, generation 40,
+  efficiency 80): upstream's `CapacitorSupport.REQUIRED` machines do nothing
+  without one (the Stirling's capacity is 0 and it never ignites). The port's
+  AK control (one coal -> exactly 19,200 FE with no capacitor) is the brief's
+  required control; a basic capacitor adds nothing upstream either (level 1
+  is the base for capacity/generation; only the efficiency rises to 100 %).
+- **The capacitor slot is the LAST machine slot** in each container (Stirling:
+  menu slot 301 after the fuel; smelter 304; mill 306), so the existing menu
+  slot numbers stay. Upstream puts it first. Recorded order deviation.
+- **The block ENERGY capability keeps the statically declared 64,000**: the
+  pin's `block_energy` declaration takes one buffer at registration and cannot
+  scale with an item. The machine's own buffer, its `/enderio info` line and
+  its bar use the capacitor-scaled capacity; a neighbour reading the capability
+  (`/enderio energy`) sees 64,000. For the smelter and mill (input-only) the
+  scaled capacity above 64,000 is therefore unreachable through the capability;
+  their FE *use* scales and is proved by unit tests.
+- The capacitor is three fixed items read by id, not upstream's
+  `enderio:capacitor_data` component; the loot capacitor is not ported.
+- **The basic capacitor recipe is not carried**: it needs
+  `c:dusts/grains_of_infinity`, which this port does not carry.
+- The energy bar is a plain track + fill rectangle, not upstream's GUI texture
+  sprite.
+- **The PASS recap sentence is stale** for the menu slot counts (it still says
+  "four machine slots" and "one fuel slot"): it is prose, not an assertion; the
+  legs parsed 5/7/2 (quoted below). Fix it at the next e2e touch.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.27 section: **138 passed** at `7ec3f5b`. RED first
+with the six new rule tests in and their bodies stubbed (`capacitor_level` 0,
+the three scalables 0, `energy_permille` 0, `stirling_stats` zeros,
+`stirling_burn_ticks_for` the base, `stirling_tick_with` the base tick),
+hosted (run **50582862819**, `unit.log` `EXIT:101`): **138 passed; 6 failed** -
+exactly `the_capacitor_items_carry_upstreams_levels`,
+`the_capacitors_scale_energy_capacity_quadratically`,
+`the_capacitors_scale_generation_linearly_and_efficiency_in_steps`,
+`the_energy_bar_crosses_stored_over_capacity_in_per_mille`,
+`the_stirling_generator_with_an_octadic_capacitor_burns_longer_and_makes_more`
+and `the_stirling_stats_are_upstreams_three_scalables`; the e2e job was
+skipped by the `needs: ladder` gate.
+
+Kept attempts before the green:
+
+- run **50582257005**: red at `fmt` `EXIT:1` (three long assertion lines,
+  applied verbatim).
+- run **50584486049**: red at `fmt` `EXIT:1` (rustfmt's preferred wrapping of
+  the new calls and import list, applied verbatim).
+- run **50585439100**: ladder red at `unit.log` `EXIT:101` - two compile
+  errors: `E0609 no field items on type BlockEntityRef` (the info command reads
+  a handle, fixed with `item_slot`) and `E0308` (`push_energy` got a u32 because
+  the capacitor level shadowed the `LevelRef` named `level`; renamed).
+- run **50586071475**: ladder green, e2e red - `tools/e2e.sh: line 1999: x:
+  unbound variable` (a `local` expanded a variable it assigns on the same
+  line; split).
+- run **50587971804**: ladder green, e2e red - the burn duration parse compared
+  `840 ticks` (the info line's unit included) to `840`.
+
+Green: run **50589616457** - **144 passed, 0 failed, 0 warnings**; e2e `PASS`
++ `EXIT:0`; SELFTEST `EXIT:1` (below).
+
+### Ladder (pin `7ec3f5b`, hosted)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04` (push-
+triggered run, no dispatch); run **50589616457** `conclusion=success`. Test
+branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`f1adbb62ff3a011f44ae780ec120feb577deeb5b` carried the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **144 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **248,900 B**, version inside `0.2.28`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `afcd6fc46dad8b231e9d27e0f5eca15a553e2c672fefa480d59905d90cf7c7d1` (both builds and the deployed file) |
+| e2e default (control + every leg A-AM + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 14 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the SAG mill menu read 1 powdered coal, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50589616457, leg AM)
+
+```
+== AM: the capacitor family scales the Stirling generator ==
+  menu machine slots: 2
+  capacitor slot 301: enderio:octadic_capacitor 1
+  with the octadic: capacity 0/576000 FE, generation 120 FE/t, efficiency 140%
+  burn data: 837/840 ticks
+  bank after one octadic coal: 100800 FE (the un-capacitored AK control: 19200)
+  buffer after the second octadic coal, no bank: 100800/576000 FE
+  Stirling capacitor screenshot: .../stirling-am.png
+```
+
+A right-click opened the 38-slot menu (two machine slots 300/301 + the
+player's 36); a real `ctl click-slot` moved the octadic capacitor from the
+inventory into slot 301; `/enderio info` then printed the scaled capacity
+(0/576000 FE = 64,000 x 3^2, above the base 64,000), 120 FE/t (40 x 3) and
+140 % (80 + 20 x 3). One coal ignited an 840-tick burn (the base 480 x the
+140/80 efficiency ratio), and the bank beside it reached exactly
+**100,800 FE = 840 x 120**, while the un-capacitored AK control in the same
+run made exactly 19,200. With the bank broken, a second coal left
+**100,800 FE in the generator's own 576,000 buffer** - the energy bar at
+17.5 %. Every reading is parsed from `/enderio info` lines bounded by a chat
+marker.
+
+Visual: screenshots read-open 14 frame(s), sha256 374f5035..., d9a2de44..., a83437bd..., da5cf3f6..., f7733576..., ac7150c9..., 398670fc..., 50883b55..., bef1086e..., 95e4ec4c..., 876cbcc5..., db917f0d..., 73f94afc..., 719ab0e7..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+The 14 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50589616457/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `stirling-am.png` shows the Stirling menu with the
+octadic capacitor in slot 301 under the bottom-up energy bar whose red fill is
+a small slice at its bottom (100,800/576,000 = 17.5 %), and the chat lines
+`Energy: 100800/576000 FE`, `Generating: 120 FE/t`, `Efficiency: 140%`,
+`Burn: 0/840 ticks`, agreeing with AM; `stirling-al.png` the coal in the fuel
+slot with the ~57 % bottom-up burn widget (274/480) and the base `Energy:
+0/64000 FE`, `Generating: 40 FE/t`, `Efficiency: 80%`; `stirling-ak.png` the
+bank at `19200/500000` beside the generator's `0/64000` and the control
+`0/500000`; `alloy-ag.png` the smelter menu mid-craft with a nearly full
+energy bar and the empty capacitor slot at (8,89); `sag-ai.png` the mill
+mid-craft with its full energy bar and empty capacitor slot; `sag-aj.png` the
+dark steel ball loaded, `Energy: 59920/64000 FE` and `worn 1680/125000`;
+`sag-ah.png` the final `59200/64000`; `alloy-ae/af.png` the smelter energies
+62,400 and 60,800; `bundle-ad.png` the bundle's multi-kind readout and
+2,000 mB; `energy-y.png` the 4,000 FE push and its refusal; `facade-aa.png`,
+`fluid-z.png` and `screen-t.png` agree with their legs.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **capacitor items** (`basic_capacitor` 1, `double_layer_capacitor` 2, `octadic_capacitor` 3) | **tested** | unit `the_capacitor_items_carry_upstreams_levels`; the octadic given into the Stirling (AM); the double-layer and octadic crafted in V (`craft_tier.py` PASS lines, ingredients consumed) |
+| **capacity scaling** (`QuadraticScalable`) | **tested** | unit `the_capacitors_scale_energy_capacity_quadratically`, `the_stirling_stats_are_upstreams_three_scalables`; AM `Energy: 0/576000 FE` |
+| **generation scaling** (`LinearScalable`) | **tested** | unit `the_capacitors_scale_generation_linearly_and_efficiency_in_steps`; AM `Generating: 120 FE/t` and the bank 100,800 |
+| **efficiency scaling** (`SteppedScalable`) | **tested** | unit `the_stirling_generator_with_an_octadic_capacitor_burns_longer_and_makes_more`; AM `Efficiency: 140%` and `Burn: 837/840` |
+| **capacitor slot in the three menus** | **tested** | AM slot 301 clicked and read back; AG/AI machine-slot counts 5/7; support `the_sag_mill_declaration_is_upstreams`, `the_stirling_generator_declaration_is_upstreams` |
+| **energy bars** (per-mille data, bottom-up draw) | **tested** | unit `the_energy_bar_crosses_stored_over_capacity_in_per_mille`; the frames `stirling-am`, `alloy-ag`, `sag-ai` read open |
+| **smelter/mill FE-use scaling** | **tested (unit)** | `capacitor_quadratic(20, 3) == 180`; no in-game assertion (the capacity side is a recorded deviation) |
+| loot capacitor, capacitor data component, basic capacitor recipe | **not ported** | deviations above |
+| the `powered` block state and the active front model | **not ported** | the next slice |
+
+### Upstream defect check
+
+No upstream defect found in this family: the three scalables, the stepped
+efficiency and the burn-time formula are upstream's own rules, ported as
+written. The one representation difference (three fixed items instead of a
+data component) is a port simplification, recorded as a deviation.
+
+### Changelog (0.2.28)
+
+> **0.2.28 - the capacitor family.** The basic, double-layer and octadic
+> capacitors with upstream's scaling: a machine's energy capacity and FE use
+> scale quadratically with the level, the Stirling generator's generation
+> linearly and its fuel efficiency in steps (80 + 20 x level). Every machine
+> menu gains the capacitor slot, every machine screen draws an energy bar, and
+> the Stirling generator's own readout prints its capacitor-scaled capacity,
+> generation and efficiency. Proven in game: an octadic capacitor in the
+> Stirling's slot 301 read `0/576000 FE`, `120 FE/t` and `140 %`, one coal
+> burned 840 ticks into the bank beside it for exactly **100,800 FE** (the
+> un-capacitored control 19,200), and a second coal left 100,800 in the
+> buffer with the energy bar at 17.5 %. The double-layer and octadic recipes
+> crafted with ingredients consumed. Not ported: the loot capacitor, the
+> basic capacitor's recipe (needs `c:dusts/grains_of_infinity`), and the
+> scaled block ENERGY capability. Package: **248,900 B**, sha256
+> `afcd6fc46dad8b231e9d27e0f5eca15a553e2c672fefa480d59905d90cf7c7d1`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The Stirling generator's **`powered` block state and active front model** -
+the block property upstream's `ProgressMachineBlock.POWERED` carries (set
+while the generator burns, cleared when it stops) and the front model that
+shows it. Why it fits the tier: a block state + model on an existing machine,
+`machines` work under the same `deep` row. In-game assertion: ignite a coal,
+read the block state for `powered=true` (and the front texture change in a
+read-open frame), then after the burn read `powered=false`; the SELFTEST
+inverts the powered assertion. After it: the smelter's mode widget (three
+smelting modes) or the Stirling's redstone picker.
+
+## The Stirling generator's powered state and active front (0.2.29, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). Gap 7:
+the Stirling generator's **`powered` block state** - upstream's
+`ProgressMachineBlock.POWERED` set while the generator burns and cleared when
+it stops - with the **active front model** following it. Package **0.2.29**
+(was 0.2.28).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.28** (`kind = "native-mod"`, owners `["AdLf0208"]`, file
+`enderio.hmod`, sha256 `afcd6fc4…`), no open `submit/enderio-*` PR
+(`gh pr list --state open --search enderio` -> `[]`), so 0.2.29 is unused. The
+delivered package at the gate was 248,900 B, sha256
+`afcd6fc46dad8b231e9d27e0f5eca15a553e2c672fefa480d59905d90cf7c7d1`, the
+manifest 0.2.28. No PR action in this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`, read from the public repository
+through the GitHub API (no clone kept):
+
+| Fact | Citation |
+|---|---|
+| The block is a `ProgressMachineBlock` with `POWERED = BlockStateProperties.POWERED`, default `facing=north, powered=false` | `foundation/block/ProgressMachineBlock.java` |
+| Every 5 ticks the machine compares `isActive()` with the state's `powered` and calls `level.setBlockAndUpdate` only when they differ ("reduce visual flicker") | `foundation/block/entity/MachineBlockEntity.serverTick` |
+| The Stirling's `isActive()` is `canAct() && isGenerating()`; `isGenerating()` is `burnTime > 0`; `canAct()` is `!isRedstoneBlocked()` (no redstone control in this port, so always true) | `content/machines/stirling_generator/StirlingGeneratorBlockEntity.java`; `MachineBlockEntity.canAct` |
+| The blockstate has eight variants: `facing` x `powered`, `powered=true` drawing `stirling_generator_active_combined` (the active front plus the IO overlay) | the jar's `assets/enderio/blockstates/stirling_generator.json`; `stirling_generator_active.json`, `stirling_generator_active_combined.json` |
+| The active front is a 2-frame animated 32x32 texture (`frametime` 4, frames `[0,1]`) | the jar's `stirling_generator_front_active.png` + `.png.mcmeta` |
+
+### The change
+
+- `src/runtime.rs`: `stirling_powered` (burn ticks left -> lit, upstream's
+  `isActive()` without redstone) and the test
+  `the_stirling_generator_is_powered_exactly_while_it_burns` (the idle state,
+  the last tick, and the tick cycle: ignition lights it in the same tick, the
+  burnt-out tick clears it, a re-ignite on the last tick stays lit).
+- `src/support.rs`: `stirling_generator_tick` writes the block's `powered`
+  property from `stirling_powered(step.burn_time)` (the pin's
+  `set_block_property`, which ignores an unchanged value).
+- Content: `powered` boolean added to the `enderio:stirling_generator`
+  block's `state_properties`; the blockstate now has all eight
+  `facing x powered` variants; a new `stirling_generator_active` model
+  (parent the inactive one, `north` = the active texture); the jar's
+  `stirling_generator_front_active.png` and its `.png.mcmeta` carried.
+- `tools/e2e.sh`: leg AN (placed right after the arena, before leg A, so its
+  SELFTEST inversion is the one the inverted run reaches first), two frames,
+  the SELFTEST inversion and the PASS recap.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.29).
+
+### Recorded deviations
+
+- **The blockstate is the simplified single model**, not upstream's composite:
+  the active model swaps only the front texture; the IO overlay layer
+  (`io_overlay`) is not ported.
+- **The state is written every tick instead of every 5**: the pin's setter
+  ignores an unchanged value, so neighbours and clients are still told only
+  on a change - the same observable result without the anti-flicker interval.
+- **The alloy smelter and the SAG mill still have no `powered` state** although
+  upstream's `ProgressMachineBlock` is shared by all three machines: this
+  slice is the Stirling's (the next slices can add theirs with their own
+  active fronts).
+- The item model stays the inactive front (as upstream's item model does).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.28 section: **144 passed** at `7ec3f5b`. RED
+first with the new test in and `stirling_powered` stubbed to `false`, hosted
+(run **50596373828**, `unit.log` `EXIT:101`): **144 passed; 1 failed** -
+exactly `the_stirling_generator_is_powered_exactly_while_it_burns` (panicked
+at "the last burn tick is still lit"); the e2e job was skipped by the
+`needs: ladder` gate. `fmt` and `clippy` were green in that run.
+
+Green: run **50597504091** - **145 passed, 0 failed, 0 warnings**; e2e `PASS`
++ `EXIT:0`; SELFTEST `EXIT:1` (below).
+
+### Ladder (pin `7ec3f5b`, hosted)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
+(push-triggered run; a fresh dispatch was admission-refused with the GH queue
+at its backlog cap, so the push-triggered twin was watched directly); run
+**50597504091** `conclusion=success`. Test branch `test/github-actions-enderio`
+on `AdLf0208/ender_io` @ `3789effb667c0fe78a599db3b9d71f80d9630462` carried
+the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **145 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **252,552 B**, version inside `0.2.29`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `56b916fcc4c8ac75f524946d5eaf765b990e7da12a03133fe7905b4af1bcf2b5` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 16 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50597504091, leg AN)
+
+```
+== AN: the Stirling generator's powered state follows its burn ==
+  idle state: enderio:stirling_generator[facing=north,powered=false]
+  burning state: enderio:stirling_generator[facing=north,powered=true]
+  burning screenshot: .../stirling-an-lit.png
+  state 460 ticks after ignition: enderio:stirling_generator[facing=north,powered=false]
+  idle screenshot: .../stirling-an-idle.png
+```
+
+The generator at (4,100,-4) read `powered=false` idle, `powered=true` right
+after a coal ignited (the block state parsed from `ctl block`, not from
+`/enderio info`), and `powered=false` again once the 480-tick burn was over;
+the inverse SELFTEST failed on the burning read, so the assertion is
+fail-capable. The two frames were read open: the lit one shows the active
+front (warm window, glowing grille bars), the idle one the plain front.
+
+Visual: screenshots read-open 16 frame(s), sha256 1c134f0d..., 8d126647..., c8bacbcf..., c1b15d28..., 02203319..., e01290b4..., 9bb16446..., ad6bd3fe..., e2b27ca3..., 73d059c1..., eb50526c..., a1a8da84..., 65f0c955..., c0a08fe7..., 642f5fa1..., 10e1cab7..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+(The 16 frames of run 50597504091 are mirrored in
+`../_shared/evidence/enderio/shots-50597504091/`, read open against each
+leg's parsed assertions and deleted, with `shots-manifest.txt` and
+`visual-verdict.txt` kept. `stirling-an-lit.png` shows the active front while
+the block read powered=true; `stirling-an-idle.png` the plain front after the
+burn; the other 14 agree with their legs (AK's bank 19200, AL's 274/480 menu,
+AM's 100800/576000 octadic readout, and the mill/smelter/conduit families).)
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **`powered` block state** (upstream `ProgressMachineBlock.POWERED`) | **tested** | unit `the_stirling_generator_is_powered_exactly_while_it_burns`; AN `powered=false` idle -> `powered=true` burning -> `powered=false` after the burn; SELFTEST inverts the burning read |
+| **active front model** (`powered=true` -> the active texture) | **tested (visual)** | the eight blockstate variants; the carried active texture + mcmeta; AN's two frames read open (active front lit vs plain) |
+| the smelter's and the mill's `powered` state and active fronts | **not ported** | deviations above |
+| the IO overlay layer of upstream's composite model | **not ported** | deviation above |
+
+### Upstream defect check
+
+No upstream defect found: `POWERED` follows `isActive()` in the upstream order
+(the 5-tick cadence is a rendering nicety, recorded above), and the state is
+cleared when the burn ends. Nothing in the jar's blockstate disagrees with the
+code.
+
+### Changelog (0.2.29)
+
+> **0.2.29 - the Stirling generator's powered state.** The generator's
+> `powered` block state follows its burn (upstream's
+> `ProgressMachineBlock.POWERED` from `isActive()`): set when a coal ignites,
+> cleared when the burn ends. The blockstate carries all eight
+> `facing x powered` variants and the active front model with the carried
+> 2-frame animated front texture. Proven in game: `ctl block` read
+> `powered=false` idle, `powered=true` right after ignition and
+> `powered=false` after the 480-tick burn; the lit and idle front frames were
+> read open; the inverted SELFTEST failed on the burning read. Package:
+> **252,552 B**, sha256
+> `56b916fcc4c8ac75f524946d5eaf765b990e7da12a03133fe7905b4af1bcf2b5`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The Stirling generator's **redstone picker** (the four `RedstoneControl` modes
+on its screen, upstream's `RedstoneControlWidget`): the generator's
+`isActive()` is `canAct() && burnTime > 0`, so the mode decides whether a
+burning generator shows `powered=true` at all. Why it fits the tier: a screen
+widget + a block-entity setting on an existing machine, `machines` work under
+the same `deep` row. In-game assertion: with a coal in the fuel slot and the
+mode `never_active`, `ctl block` stays `powered=false` and the bank beside it
+does not rise over 100 ticks; after switching the mode to `always_active` (a
+real screen click), `ctl block` reads `powered=true` and the bank rises. The
+SELFTEST inverts the never_active assertion. After it: the alloy smelter's
+three-mode widget.
+
+## The Stirling generator's redstone picker (0.2.30, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). Gap 7
+follow-up: the Stirling generator's **redstone picker** - the four upstream
+`RedstoneControl` modes on its screen, which decide whether the generator
+takes fuel and whether a burning one shows `powered=true` at all
+(`isActive()` is `canAct() && burnTime > 0`). Package **0.2.30** (was 0.2.29).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.29** (`kind = "native-mod"`, owners `["AdLf0208"]`, file
+`enderio.hmod`, sha256 `56b916fc…`), no open `submit/enderio-*` PR
+(`gh pr list --state open` on `AdLf0208/ender_io` and a `horizon-mods` search
+both `[]`; the GitLab mirror has no open `enderio` MR either), so 0.2.30 is
+unused. The delivered package at the gate was 252,552 B, sha256
+`56b916fcc4c8ac75f524946d5eaf765b990e7da12a03133fe7905b4af1bcf2b5`, the
+manifest 0.2.29. No PR action in this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at `9d35cac`, read from the local upstream clone:
+
+| Fact | Citation |
+|---|---|
+| A machine's fresh redstone control is `ALWAYS_ACTIVE` (not the conduit's never-active default - a different class) | `foundation/block/entity/MachineBlockEntity.java:86` |
+| `isRedstoneBlocked = !redstoneControl.isActive(isRedstonePowered())`, and `canAct()` is `!isRedstoneBlocked()` | `MachineBlockEntity.java:477`, `:164` |
+| The four modes are `isActive(hasSignal)` lambdas: always `true`, the signal, its inverse, never | `api/io/RedstoneControl.java` |
+| The Stirling's generation block ignores redstone ("We ignore redstone control here"); only the fuel intake is `if (canAct())` | `content/machines/stirling_generator/StirlingGeneratorBlockEntity.java` |
+| `isActive()` is `canAct() && isGenerating()` (`burnTime > 0`) | same file |
+| The mode saves under `RedstoneControl` as its serialized name and loads in `loadAdditional` | `foundation/MachineNBTKeys.java:13`, `MachineBlockEntity.java:548,605-608` |
+| The screen's picker is a 16x16 `RedstoneControlPickerWidget` at `(imageWidth - 6 - 16, 6)`, cycling on press (`selectNext(button != RIGHT)`, `shouldAdvanceOnPress = true`) | `client/.../StirlingGeneratorScreen.java`; `core/.../BaseEnumPickerWidget.java` |
+
+### The change
+
+- `src/runtime.rs`: `STIRLING_REDSTONE_KEY` (`RedstoneControl`),
+  `STIRLING_REDSTONE_DEFAULT` (`AlwaysActive`), `stirling_redstone` (saved
+  name -> mode, unknown/absent -> default), `stirling_can_act` (upstream
+  `canAct()`), `stirling_powered(burn_time, can_act)` (`isActive()`), the
+  `can_act` argument of `stirling_tick_with` gating **only** the fuel intake,
+  the picker (`STIRLING_REDSTONE_WIDGET` at 154,6, `stirling_redstone_at`,
+  `stirling_redstone_next`, `stirling_redstone_fill`, `stirling_redstone_label`),
+  the fourth menu data slot (`STIRLING_DATA_REDSTONE`, `STIRLING_DATA_SLOTS = 4`,
+  `stirling_write_data(..., control)`) and five new tests.
+- `src/support.rs`: `saved_redstone_control` reads the saved name; the tick
+  reads the mode and `level.has_neighbor_signal`, computes `can_act`, passes
+  it to the tick, writes `powered` from `stirling_powered(burn, can_act)` and
+  the mode into the menu data; the screen draws the picker 16x16 at the
+  panel's top-right, `screen_click` maps a press to the next mode's button id,
+  `screen_tooltip` names the mode, `menu_button` writes the `RedstoneControl`
+  tag; `/enderio info` prints `Redstone: <mode>`.
+- Content: `data/enderio/horizon/menu/stirling_generator.json` now declares
+  **4** data slots.
+- `tools/e2e.sh`: leg AO (after AM): a fresh generator (84,8) + bank (85,8),
+  the menu opened, one right click sets never_active, a coal in the fuel slot
+  neither ignites nor makes FE over 100 ticks (powered=false, bank 0 -> 0,
+  coal kept), one left click sets always_active, the coal ignites
+  (powered=true) and the bank rose to 2,360 FE; the picker's frame shot in the
+  same leg; the SELFTEST inverts the never_active read.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.30),
+  `RECEIPT.md`.
+
+### Recorded deviations
+
+- The picker is a **cycle press** with a coloured mode initial, not upstream's
+  per-mode icon textures; upstream's expanded selection screen
+  (`BaseEnumPickerWidget`'s `SelectionScreen`) is **not ported** - a left
+  press advances one mode and a right press retreats one.
+- The picker's tooltip is the mode's upstream name, not the localized
+  `redstone_control.*` component (the port carries no lang key for it).
+- The activity indicator and the IO overlay stay unported, as recorded in 0.2.27.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.29 section: **145 passed** at `7ec3f5b`. (A first
+push, run **50603593013**, was red at `fmt` only - hand-written formatting
+under the no-local-rustfmt rule - so it carries no test evidence; the red
+below is the next run.)
+
+RED with the five new tests in and the new API stubbed (`stirling_powered`
+ignoring its gate, the intake ungated, the picker hit/cycle inert, the mode
+not written to the data), hosted run **50604387207** (`unit.log`
+`EXIT:101`): **145 passed; 5 failed** - exactly
+`a_redstone_blocked_stirling_generator_takes_no_fuel_but_finishes_its_burn`,
+`the_stirling_generator_is_unpowered_while_its_redstone_control_blocks_it`,
+`the_stirling_generator_reads_its_saved_redstone_control_with_the_machines_default`,
+`the_stirling_pickers_press_cycles_the_four_modes_and_hits_its_square` and
+`the_stirling_menu_data_carries_the_redstone_mode`; the e2e job was skipped by
+the `needs: ladder` gate.
+
+Green: run **50606403962** - **150 passed, 0 failed, 0 warnings**; e2e `PASS`
++ `EXIT:0`; SELFTEST `EXIT:1` (below).
+
+### Ladder (pin `7ec3f5b`, hosted)
+
+`ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04`
+(push-triggered run; `gh-slice.sh route` at the time: GH queued fallback,
+Sengi credits-exhausted, Groundbox quota-exhausted, Circle token invalid); run
+**50606403962** `conclusion=success`. Test branch `test/github-actions-enderio`
+on `AdLf0208/ender_io` @ `50aa8e07f6b5930694f14a4e4dc1675b9d2bec0b` carried
+the exact slice bytes.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **150 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **257,298 B**, version inside `0.2.30`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `7d713aff8399fbdb51f946512fa687e76ca14ae5e81164a25112c767ae557d28` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 17 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50606403962, leg AO)
+
+```
+== AO: the Stirling generator's redstone picker gates fuel intake ==
+  panel origin: 125,37
+  mode at open: always_active
+  after one right click: never_active
+  never_active: state enderio:stirling_generator[facing=north,powered=false], bank 0
+  after 100 ticks: state enderio:stirling_generator[facing=north,powered=false], bank 0 FE, coal left 1
+  after one left click: always_active
+  after always_active: state enderio:stirling_generator[facing=north,powered=true]
+  bank after always_active: 2360 FE
+  Stirling picker screenshot: .../stirling-ao.png
+```
+
+The two clicks are real client presses on the drawn widget (`ctl click-at` at
+the panel origin + (162, 14)), and each mode was read back from `/enderio
+info`, not from the click's assumption. Under never_active the coal stayed in
+the slot and the bank stayed at 0 for 100 ticks - the intake gate; under
+always_active the coal ignited on the next tick and the bank rose in 40 FE
+steps (2,360 = 59 ticks x 40). The SELFTEST run fails first at AN's inversion,
+before AO is reached, and AO carries its own inversion for a run that starts
+later in the file.
+
+Visual: screenshots read-open 17 frame(s), sha256 b3b3184e..., 7b4a5b34..., 6b1ca665..., 93aa5272..., 9918ef76..., f19e5c01..., 5368bfc4..., 4c156804..., 8f691642..., 5abb3fd0..., f0a49f0f..., 4a25b983..., 2610fb17..., 1ec3161b..., a9b6a7b0..., b71abc11..., 3ed084bc..., verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+(The 17 frames of run 50606403962 are mirrored in
+`../_shared/evidence/enderio/shots-50606403962/`, read open against each
+leg's parsed assertions and deleted, with `shots-manifest.txt` and
+`visual-verdict.txt` kept. `stirling-ao.png` shows the green "A" picker at the
+panel's top-right with its "Redstone: always_active" tooltip, the burning fuel
+slot and the bank's 2,360 FE chat line; the other 16 agree with their legs
+(AK's bank 19200, AL's 274/480 menu, AM's 100800/576000 octadic readout, AN's
+lit vs plain front, and the mill/smelter/conduit families).)
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **redstone picker on the Stirling screen** (upstream `RedstoneControlPickerWidget`) | **tested** | unit `the_stirling_pickers_press_cycles_the_four_modes_and_hits_its_square`; AO: one right click always_active -> never_active, one left click back; the frame read open |
+| **fuel intake gated by the mode** (upstream `canAct()`) | **tested** | unit `a_redstone_blocked_stirling_generator_takes_no_fuel_but_finishes_its_burn`; AO: never_active + coal -> powered=false, bank 0 -> 0, coal kept over 100 ticks; then always_active -> powered=true, bank 2,360 |
+| **generation ignores the mode** (upstream's own comment) | **tested (unit)** | the same unit test: a burning generator keeps burning and generating under a blocking mode |
+| **`powered` is `canAct() && burning`** | **tested** | unit `the_stirling_generator_is_unpowered_while_its_redstone_control_blocks_it`; AN (always active) + AO (never_active hides it, always_active shows it) |
+| **the saved mode** (`RedstoneControl` name, machine default) | **tested** | unit `the_stirling_generator_reads_its_saved_redstone_control_with_the_machines_default`; AO reads the mode back through `/enderio info` after each click |
+| the picker's menu data slot | **tested** | unit `the_stirling_menu_data_carries_the_redstone_mode`; the frame's picker initial and colour |
+| upstream's expanded selection screen | **not ported** | deviation above (cycle press only) |
+| upstream's per-mode icon textures | **not ported** | deviation above (drawn initial) |
+| activity indicator / IO overlay | **not ported** | as 0.2.27 |
+
+### Upstream defect check
+
+No upstream defect found: the "ignore redstone for generation" asymmetry is
+deliberate upstream behaviour with its own comment, and the port reproduces
+it rather than "fixing" it. `powered` follows `isActive()` in the upstream
+order, and the mode is saved under upstream's own key and name.
+
+### Changelog (0.2.30)
+
+> **0.2.30 - the Stirling generator's redstone picker.** The screen's
+> top-right picker cycles the four upstream modes (a left press advances, a
+> right one retreats) and saves the mode in the block entity, as upstream's
+> `RedstoneControlPickerWidget` does. The mode gates fuel intake
+> (`canAct()`); a burn already going keeps burning and generating (upstream's
+> own comment), and the `powered` state is lit only while the mode allows it
+> (`isActive()`). Proven in game: with never_active and a coal in the slot
+> the generator stayed powered=false, made no FE and kept its coal for 100
+> ticks; one left click to always_active ignited it (powered=true) and the
+> bank rose to 2,360 FE; the picker's frame was read open. Package:
+> **257,298 B**, sha256
+> `7d713aff8399fbdb51f946512fa687e76ca14ae5e81164a25112c767ae557d28`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The alloy smelter's **three-mode widget** (upstream `AlloySmelterModeWidget`
+at `(imageWidth - 6 - 16, 6 + 55)`, the modes `FURNACE`/`ALL`/`ALLOYS` - the
+`canSmelt`/`canAlloy` pair decides which recipes the machine accepts). Why it
+fits the tier: a screen widget + a block-entity setting on an existing
+machine, the same shape as this slice. In-game assertion: with the smelter's
+inputs holding a smeltable-only pair (e.g. raw iron) and 64,000 FE pushed, in
+`ALLOYS` mode the output stays empty and the inputs stay over 100 ticks; after
+a real `ctl click-at` on the mode widget to `FURNACE`, the same input smelts to
+exactly 1 iron ingot for the vanilla recipe's FE, and `ctl screen` reads the
+output slot's id/count; the SELFTEST inverts the `FURNACE` read.
+
+## The alloy smelter's mode widget (0.2.31, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 5's follow-up for the alloy smelter: its
+**three-mode widget** - upstream's `AlloySmelterModeWidget` at
+`(imageWidth - 6 - 16, 6 + 55)` with the modes `FURNACE`, `ALL` and `ALLOYS`,
+whose `canSmelt`/`canAlloy` pair decides which recipes the machine accepts -
+plus vanilla smelting recipes folded into the smelter (upstream's
+`RecipeManagerMixin`). Package **0.2.31** (was 0.2.30).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.30** (`kind = "native-mod"`, owners `["AdLf0208"]`, sha `7d713aff…`), no
+open `submit/enderio-*` PR (`gh pr list --search enderio --state open` -> `[]`),
+so **0.2.31 is unused** on main and in any open PR. No PR action in this slice;
+the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| `AlloySmelterMode`: `FURNACE(0,"furnace",canAlloy=false,canSmelt=true)`, `ALL(1,"all",true,true)`, `ALLOYS(2,"alloys",true,false)` | `content/machines/alloy/AlloySmelterMode.java:24-34,49-62` |
+| The field default is `ALL`; it saves as the ordinal under `Mode` and an unknown id keeps the default (the load catches `IndexOutOfBoundsException`) | `AlloySmelterBlockEntity.java:66,344,354-357`; `MachineNBTKeys.java:10` |
+| `findRecipe` rejects a smelting recipe when `!canSmelt()` and an alloy recipe when `!canAlloy()` | `AlloySmelterBlockEntity.java:329-331` |
+| Vanilla `SmeltingRecipe`s are converted into `AlloySmeltingRecipe`s (`isSmelting` true) with `vanillaItemEnergy` (1,500) and appended to the alloy recipe type | `mixin/RecipeManagerMixin.java:37-64`; `EnergyConfig.java` (`ALLOY_SMELTER_VANILLA_ITEM_ENERGY = 1_500`) |
+| A smelting craft consumes up to three matching items (last slot first) and multiplies the output by them; an alloy craft consumes each ingredient's count | `AlloySmelterBlockEntity.java:222-291` |
+| `acceptSlotInput` also gates what may enter the inputs by the mode (smeltable items must all be the same) | `AlloySmelterBlockEntity.java:157-178` |
+| The mode widget is 16 x 16 at `(imageWidth - 6 - 16, 6 + 55)`, cycles on press (`selectNext(button != RIGHT)`) and its tooltip is the mode component | `client/.../AlloySmelterScreen.java:57-58`; `AlloySmelterModeWidget.java`; `BaseEnumPickerWidget` |
+
+### The change
+
+- `src/runtime.rs`: `AlloySmelterMode` (`Furnace`/`All`/`Alloys`, `saved`,
+  `from_saved`, `name`, `named`, `can_smelt`, `can_alloy`), `ALLOY_MODE_DEFAULT`
+  (`All`), `ALLOY_MODE_KEY` (`Mode`), `alloy_mode_accepts`;
+  `ALLOY_SMELTER_VANILLA_ITEM_ENERGY` (1,500); `AlloyRecipe.smelting` and
+  `AlloyCraft { output, output_count, consumed }`; `alloy_craft` (the alloy
+  multiset match, or the smelting rule: every non-empty slot matches the one
+  ingredient, at least one item, up to three consumed from the last slot
+  first, output multiplied), `alloy_matches` on it, `alloy_output_fits` on the
+  craft, and the smelting branch of `alloy_consume`. The widget:
+  `ALLOY_MODE_WIDGET` ([154, 61, 16, 16], with compile-time panel bounds),
+  `alloy_mode_at`, `alloy_mode_next`, `alloy_mode_fill`, `alloy_mode_label`;
+  `ALLOY_DATA_MODE` (3) and `ALLOY_DATA_SLOTS` (4); `alloy_write_data` takes
+  the mode.
+- `src/support.rs`: `saved_alloy_mode` reads the `Mode` int (absent, damaged
+  or unknown = `ALL`); `VANILLA_SMELTING_TYPE` and `smelting_recipe` convert a
+  vanilla smelting recipe to the alloy shape (its typed ingredient, its result
+  stack, 1,500 FE, `smelting: true`); the tick searches the alloy files only
+  while `can_alloy()` and vanilla's smelting recipes only while `can_smelt()`,
+  checks the output fit against the craft's real count and produces it; the
+  screen draws the mode widget (edge, mode colour, initial), and implements
+  `screen_click` (the next mode's id as the menu button), `screen_tooltip`
+  (`Mode: <name>`) and `menu_button` (writes `Mode`); `/enderio info` on the
+  smelter prints `Machine:`, `Energy:` and `Mode:`.
+- Content: `data/enderio/horizon/menu/alloy_smelter.json` `data_slots` 3 -> 4.
+- `tools/e2e.sh`: leg AP and the SELFTEST/PASS text.
+
+### Recorded deviations
+
+- **The input slots are not gated by the mode.** Upstream's `acceptSlotInput`
+  refuses a smeltable item while the mode is `ALLOYS`; the pin has no per-slot
+  placement predicate (the same gap the Stirling fuel slot records), so the
+  item enters and the tick simply refuses the recipe.
+- **The widget is a coloured initial, not upstream's mode icon textures** (as
+  the redstone picker): `F` orange, `A` green, `Y` purple; upstream's expanded
+  selection screen is not ported - a left press advances, a right one retreats.
+- **Vanilla smelting recipes are converted at tick time** from the live recipe
+  table rather than once at load (`RecipeManagerMixin`); the observable result
+  is the same and a data pack change is picked up.
+- **Alloy files are searched before vanilla's smelting recipes**; upstream keeps
+  them in one type list whose order is not specified. No rig here matches both.
+- **An absent `Mode` tag reads `ALL`** (the field default). Upstream's
+  `getInt` would read 0 (`FURNACE`) for an absent tag; a world from before the
+  widget keeps crafting both kinds here, which is the field's own default.
+- **The smelter's redstone picker is still not ported** (`canAcceptTask` checks
+  `!isRedstoneBlocked()` upstream); the mode widget is this slice.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.30 section: **150 passed** at `7ec3f5b`. RED
+first with the seven new tests in and the new surface absent (the campaign's
+compile-red form), hosted (run **50612234031**, `fmt` `EXIT:0`, `unit.log`
+`EXIT:101`): **72 errors** - `E0425 cannot find function saved_alloy_mode /
+alloy_craft / alloy_mode_at / ...`, `E0433 cannot find type AlloySmelterMode`
+and `E0560 no field smelting ... AlloyRecipe` - the e2e job was skipped by the
+`needs: ladder` gate.
+
+Kept attempts before the green: run **50614168424** died at `fmt` `EXIT:1`
+(four diffs: the import repack, the `screen_click` signature, the `put` call
+and the `fits` chain; applied verbatim); run **50614637479** ladder red at
+`unit.log` `EXIT:101` - `E0425 ALLOY_DATA_SLOTS` in a support test and
+`E0308` (`*slot = None` on the shadowed `&mut MachineSlot` in the smelting
+consume loop); both fixed.
+
+Green: run **50618652099** - **157 passed, 0 failed, 0 warnings**; e2e `PASS`
++ `EXIT:0`; SELFTEST `EXIT:1` (below). One harness sequencing defect was found
+by the first full e2e (run 50616309229): the raw iron was loaded while the
+mode still read `ALL`, so 100 FE of progress was spent before the click to
+`ALLOYS` reset it and the craft ended at 62,400 instead of 62,500. The leg now
+clicks to `ALLOYS` before loading anything, and the `ALLOYS` phase also
+asserts the FE unchanged (64,000).
+
+### Ladder (pin `7ec3f5b`, hosted)
+
+`ROUTE_DECISION` absent: the run is the push-triggered twin of `prepare`'s push
+(no dispatch), GitHub-hosted `ubuntu-24.04`. Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`98e2ff89de533575ebc52946c926ae225acaca6f` carried the exact slice bytes; run
+**50618652099** `conclusion=success` (created 11:22Z, completed 11:53Z).
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **157 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **262,223 B**, version inside `0.2.31`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `ab73d7e09982c783968a7bf380087dba144c7e51abafde83769462cd44d3505d` (both builds and the deployed file) |
+| e2e default (control + every leg A-AP + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 18 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game (leg AP, run 50618652099)
+
+```
+== AP: the alloy smelter's mode widget gates smelting and alloying ==
+  panel origin: 125,16
+  mode at open: all
+  after one left click: alloys
+  alloys mode after 100 ticks: raw iron 1, iron ingot 0, energy 64000
+  after another left click: furnace
+  furnace mode: output [{"slot":303,"item":"minecraft:iron_ingot","count":1}], energy 62500, raw iron left 0
+```
+
+Every reading is parsed: the mode is `/enderio info`'s `Mode:` line, the input/output counts are `ctl container` sums, the buffer is `/enderio energy`'s chat line, and the output is the `ctl screen` slot JSON. Two real `ctl click-at` presses on the drawn widget moved `all -> alloys -> furnace` (each read back). Under `alloys` the raw iron and the 64,000 FE stayed for 100 ticks (five times the 75-tick craft) with the output empty; under `furnace` the same input smelted to exactly one iron ingot for 1,500 FE (64,000 -> 62,500) and the input was consumed. Each phase would fail if the mode gate, the smelting conversion or the widget's button write were dropped: with no gate `alloys` would smelt the iron, and the 62,500 read proves the vanilla recipe's per-item cost, not the alloy 3,200. `SELFTEST=1` inverts AN's earlier assertion first, so the inverted run exits before AP; AP carries its own inversion for a run starting later in the file.
+
+Visual: screenshots read-open 18 frame(s), sha256 0e875f46..., 20718cfa..., 4de00fda..., 178944f1..., 10ef60f5..., 19950283..., d123c7f7..., bee840fa..., 2747e576..., eae8bf2c..., aba8a68c..., 27bdc811..., 13c3aa34..., af8c4926..., 70c7e9ad..., 1141eeca..., ba995d94..., 1b4b9721..., verdict recorded, PNGs deleted
+CI: backend=github (push-triggered run 50618652099, runner ubuntu-24.04); single backend: no other backend tried
+
+The 18 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50618652099/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `alloy-ap.png` shows the Alloy Smelter screen with
+the orange `F` mode widget and its `Mode: furnace` tooltip, the iron ingot in
+the output slot, the near-full energy bar and the `Mode: furnace` chat line -
+agreeing with AP; the other 17 are the earlier legs' frames, each agreeing
+with its leg (the smelter energies 62,400/60,800 and its mid-craft menu, the
+SAG menu and ball readouts, the Stirling burn/capacitor/picker reads and the
+lit/idle fronts, the bundle info, the energy push and refusal, the facade,
+fluid, conduit-screen and bank frames).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **mode widget on the alloy screen** (three modes, cycle press, saved) | **tested** | unit `the_mode_widget_press_cycles_the_three_modes_and_hits_its_square`, `the_alloy_modes_keep_upstreams_ids_names_and_pairs`; AP `all -> alloys -> furnace` by real clicks, each read back by `/enderio info`; support `the_alloy_mode_round_trips_through_the_saved_compound`; frame `alloy-ap.png` read open |
+| **mode gates the recipe kinds** (`canSmelt`/`canAlloy`) | **tested** | unit `a_mode_accepts_only_the_recipes_it_can_run`; AP: `alloys` kept the raw iron, made no output and spent no FE over 100 ticks, `furnace` then crafted it |
+| **vanilla smelting recipes folded in** (1,500 FE, up to three items, multiplied output) | **tested** | unit `a_smelting_recipe_matches_one_ingredient_across_slots_and_scales_its_output`, `smelting_consumption_takes_the_matched_items_from_the_last_slot_first`; AP: 1 iron ingot for exactly 1,500 FE |
+| **the menu's mode data slot** | **tested** | unit `the_alloy_menu_data_carries_progress_total_energy_and_mode_to_the_wire`; support `the_alloy_menu_declares_the_modes_data_slot` |
+| the capacitor-scaled smelting usage | **unit only** | `capacitor_quadratic(20, level)`; AP runs no capacitor |
+| per-slot input acceptance by mode | **not ported** | pin gap (deviation above) |
+| the smelter's redstone picker | **not ported** | next slice |
+| alloy system's remaining items, other machines | **not ported** | gaps 5-7 remainder, unchanged |
+
+### Upstream defect check
+
+No upstream defect found in this family: the mode pairs, the 1,500 FE per vanilla craft, the up-to-three item consumption with the multiplied output and the widget's cycle are upstream's own rules, ported as written. The absent-tag default difference is a recorded deviation of this port's save format, not a defect fix.
+
+### Changelog (0.2.31)
+
+> **0.2.31 - the alloy smelter's mode widget.** The smelter screen's
+> `(154, 61)` widget cycles upstream's three modes (a left press advances, a
+> right one retreats) and saves the mode in its block entity: `furnace`
+> accepts only vanilla smelting recipes, `all` (the default) both, `alloys`
+> only alloy smelting recipes. Vanilla smelting recipes are folded in as
+> upstream does: one ingredient, up to three items consumed per craft
+> (multiplying the output) for 1,500 FE. Proven in game: clicked to
+> `alloys`, a raw iron with 64,000 FE pushed stayed untouched (output empty,
+> no FE spent) for 100 ticks; clicked to `furnace`, the same item smelted to
+> exactly one iron ingot for 1,500 FE (62,500 left). Recorded deviations: the
+> input slots are not gated by the mode (no per-slot predicate at the pin),
+> the widget is a coloured initial rather than upstream's icon textures, and
+> an absent saved mode reads `all`. Package: **262,223 B**, sha256
+> `ab73d7e09982c783968a7bf380087dba144c7e51abafde83769462cd44d3505d`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **alloy smelter's redstone picker** - the remaining widget on its screen,
+the same shape the Stirling's (0.2.30) proved: upstream's
+`RedstoneControlPickerWidget` at `(imageWidth - 6 - 16, 6 + 55 - (16 + 2))`
+gating `canAcceptTask` (`hasEnergy() && !isRedstoneBlocked()`). Why it fits
+the tier: a screen widget + a block-entity setting on an existing machine. In
+game assertion: with the red dye alloy recipe's inputs and 64,000 FE in the
+smelter, set the picker to `never_active` with a real click: nothing crafts
+over 100 ticks (output empty, inputs kept, FE unchanged); click it on to
+`always_active`: 12 red dye appear and exactly 1,600 FE are spent, while
+`/enderio info` reads `Redstone: <mode>` after each click. The SELFTEST
+inverts the `always_active` read. After it: the SAG mill's powered state and
+active front (upstream's shared `ProgressMachineBlock`), then the remaining
+machines.
+
+## The alloy smelter's redstone picker (0.2.32, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The alloy
+smelter's remaining screen widget: upstream's `RedstoneControlPickerWidget`,
+the four `RedstoneControl` modes gating `canAcceptTask`
+(`hasEnergy() && !isRedstoneBlocked()`). Package **0.2.32** (was 0.2.31).
+
+Merge state measured at gate (2026-12-20): registry `main` entry head
+**0.2.31** (`kind = "native-mod"`, owners `["AdLf0208"]`, sha `ab73d7e0…`), no
+open `submit/enderio-*` PR (`gh pr list --search enderio --state open` -> `[]`;
+the 0.2.31 PR #3322 merged), so **0.2.32 is unused** on main and in any open PR.
+No PR action in this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| `canAcceptTask()` is `hasEnergy() && !isRedstoneBlocked()` | `content/machines/alloy/AlloySmelterBlockEntity.java:81-82` |
+| `serverTick` runs `craftingTaskHost.tick()` only `if (canAct())`, and `canAct()` is `!isRedstoneBlocked()` | `AlloySmelterBlockEntity.java:110`; `MachineBlockEntity.java:159-164` |
+| A machine's fresh redstone control is `ALWAYS_ACTIVE`; `checkIsRedstoneBlocked` sets `isRedstoneBlocked = !redstoneControl.isActive(isRedstonePowered())` | `MachineBlockEntity.java:86-87,477-478` |
+| The four modes are `isActive(hasSignal)` operators: always `true`, the signal, its inverse, never | `api/io/RedstoneControl.java:23-26` |
+| The mode saves under `MachineNBTKeys.REDSTONE_CONTROL` as its serialized name and loads in `loadAdditional` | `MachineNBTKeys.java:13`; `MachineBlockEntity.java:548,605-608` |
+| `isActive()` is `canAct() && hasEnergy() && craftingTaskHost.hasTask()` | `AlloySmelterBlockEntity.java:200` |
+| The menu syncs the control as its own `EnumSyncSlot` (`MachineMenu`), beside the alloy's progress and mode slots | `MachineMenu.java:38`; `AlloySmelterMenu.java:30-32` |
+| The picker is a 16x16 `RedstoneControlPickerWidget` at `(imageWidth - 6 - 16, 6 + 55 - (16 + 2))`, cycling on press (`selectNext(button != RIGHT)`, `shouldAdvanceOnPress = true`) | `AlloySmelterScreen.java:57-58`; `RedstoneControlPickerWidget.java`; `BaseEnumPickerWidget.java` |
+
+### The change
+
+- `src/runtime.rs`: the machine-generic redstone rules (`MACHINE_REDSTONE_KEY`,
+  `MACHINE_REDSTONE_DEFAULT`, `machine_redstone`, `machine_can_act`) and picker
+  helpers (`redstone_picker_next/fill/label`) factored out of the Stirling's
+  0.2.30 code so both machines share one implementation; the smelter's
+  `alloy_can_accept_task(energy, control, has_signal)`; `ALLOY_REDSTONE_WIDGET`
+  (`[154, 43, 16, 16]`, with compile-time panel bounds), `alloy_redstone_at`,
+  `ALLOY_REDSTONE_BUTTON_BASE`/`_LAST` (4..=7, the mode widget keeps 0..=2 on
+  the one menu-button channel); `ALLOY_DATA_REDSTONE` (4) and
+  `ALLOY_DATA_SLOTS` (5); `alloy_write_data` takes the control.
+- `src/support.rs`: `saved_redstone_control` reads the shared key; the smelter
+  tick reads the control and the block's neighbour signal, gates its per-tick
+  FE usage on `alloy_can_accept_task` (a blocked machine keeps its progress
+  but advances none) and writes the control into the menu data; the screen
+  draws the picker above the mode widget, maps its press to the next mode's
+  button id, tooltips it as `Redstone: <mode>`, and the menu button saves the
+  `RedstoneControl` name; `/enderio info` on the smelter prints
+  `Redstone: <mode>`.
+- Content: `data/enderio/horizon/menu/alloy_smelter.json` `data_slots` 4 -> 5.
+- `tools/e2e.sh`: leg AQ and the SELFTEST/PASS text.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.32),
+  `RECEIPT.md`.
+
+### Recorded deviations
+
+- The picker is a **cycle press** with a coloured mode initial, not upstream's
+  per-mode icon textures; upstream's expanded selection screen
+  (`BaseEnumPickerWidget`'s `SelectionScreen`) is not ported - a left press
+  advances one mode and a right press retreats one.
+- The picker's tooltip is the mode's upstream name, not the localized
+  `redstone_control.*` component (the port carries no lang key for it).
+- The mode widget and the redstone picker share one menu-button id channel
+  with a 4-offset; upstream sends each widget's value through its own
+  `EnumSyncSlot`, which the pin's mod menu API does not expose.
+- Upstream syncs the control through the menu's own slot every tick; the port
+  writes it into a menu data slot from the block entity tick (the same shape
+  as the Stirling's 0.2.30 picker).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.31 section: **157 passed** at `7ec3f5b`. RED with
+the new tests in and the new API stubbed (`alloy_can_accept_task` ignoring the
+control, `alloy_redstone_at` inert, the control not written to the data),
+hosted run **50625600412** (`unit.log`
+`EXIT:101`): **156 passed; 3 failed** - exactly
+`a_redstone_blocked_alloy_smelter_accepts_no_task`,
+`the_alloy_menu_data_carries_progress_total_energy_mode_and_redstone_to_the_wire`
+and `the_alloy_redstone_picker_press_cycles_the_four_modes_and_hits_its_square`;
+the e2e job was skipped by the `needs: ladder` gate. (A first push, run
+**50624719212**, was red at `fmt` only - hand-written formatting under the
+no-local-rustfmt rule - so it carries no test evidence.)
+
+Green: run **50629174169** - **159 passed, 0 failed, 0 warnings**; e2e `PASS`
++ `EXIT:0`; SELFTEST `EXIT:1` (below). An earlier green run **50626409153**
+carried the same package bytes; the final run re-ran after `tools/e2e.sh`'s
+PASS summary was extended with the AQ leg (the harness is not packed, so the
+package stayed byte-identical across both).
+
+### Ladder (pin `7ec3f5b`, hosted)
+
+`ROUTE_DECISION` absent: the run is the push-triggered twin (no dispatch), and
+`gh-slice.sh route enderio --kind full` before it answered
+`ROUTE_BACKEND=github`, `ROUTE_RUNNER_LABEL=ubuntu-24.04`, rationale "github
+primary (pipeline order: 1 GitHub Actions, ... GH active 16/20, GH core 83%)".
+Test branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`ee93f946d41e83c9acbadb15a8ad95b62e88016e` carried the exact slice bytes; run
+**50629174169** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **159 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **264,151 B**, version inside `0.2.32`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `9dc71a7036ed03f7cd886675ed650c31d766e4127ab9abeebcb9ee8fe91732de` (both builds, the deployed file, and run 50626409153's identical package) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 19 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game (leg AQ, run 50629174169)
+
+```
+== AQ: the alloy smelter's redstone picker gates its crafting ==
+  panel origin: 125,16
+  redstone at open: always_active
+  after one right click: never_active
+  never_active after 100 ticks: red dye 0, beetroot 1, energy 64000
+  after one left click: always_active
+  always_active: red dye 12, energy 62400, beetroot left 0
+  alloy redstone-picker screenshot: .../alloy-aq.png
+```
+
+The two clicks are real client presses on the drawn widget (`ctl click-at` at
+the panel origin + (162, 51)), and each mode was read back from `/enderio
+info`'s `Redstone:` line, not from the click's assumption. Under never_active
+the red dye recipe's inputs (beetroot 1, clay 3, egg 6) and the pushed 64,000
+FE stayed exactly as loaded for 100 ticks - five times the 80-tick craft - with
+the output empty; under always_active the same inputs made 12 red dye and the
+buffer read 62,400, exactly the recipe's 1,600 FE. Both phases would fail if
+the gate were dropped (never_active would craft) or the usage were wrong
+(always_active would not spend exactly 1,600). `SELFTEST=1` inverts AN's
+earlier assertion first, so the inverted run exits before AQ; AQ carries its
+own inversion for a run starting later in the file.
+
+Visual: screenshots read-open 19 frame(s), sha256 565ad834..., d94207f4..., fcc75ec5..., verdict recorded, PNGs deleted
+CI: backend=github (route before dispatch: ROUTE_BACKEND=github ROUTE_KIND=full ROUTE_RUNNER_LABEL=ubuntu-24.04, GH active 16/20 core 83%; run 50629174169 is the push-triggered twin, no dispatch ROUTE_DECISION line); single backend: no other backend tried
+
+The 19 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50629174169/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `alloy-aq.png` shows the Alloy Smelter screen with
+the green `A` redstone picker at (154, 43), its `Redstone: always_active`
+tooltip, the green `A` mode widget below it, 12 red dye in the output and the
+6240x FE chat read - agreeing with AQ; the other 18 are the earlier legs'
+frames, each agreeing with its leg (the smelter energies, the SAG menu and
+ball reads, the Stirling burn/capacitor/picker reads, the conduit screen, the
+bundle info, the energy push and refusal, the facade and fluid frames).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **redstone picker on the alloy screen** (upstream `RedstoneControlPickerWidget`) | **tested** | unit `the_alloy_redstone_picker_press_cycles_the_four_modes_and_hits_its_square`; AQ: one right click always_active -> never_active, one left click back, each read by `/enderio info`; frame `alloy-aq.png` read open |
+| **canAcceptTask gating** (`hasEnergy() && !isRedstoneBlocked()`) | **tested** | unit `a_redstone_blocked_alloy_smelter_accepts_no_task`; AQ: never_active kept the inputs, the empty output and the 64,000 FE over 100 ticks, always_active then crafted |
+| **the saved control** (`RedstoneControl` name, machine default) | **tested** | the Stirling's `machine_redstone` unit test and support `saved_redstone_control`; AQ reads the mode back after each click |
+| **the menu data slot** | **tested** | unit `the_alloy_menu_data_carries_progress_total_energy_mode_and_redstone_to_the_wire`; support `the_alloy_menu_declares_the_mode_and_redstone_data_slots` |
+| upstream's expanded selection screen | **not ported** | deviation above (cycle press only) |
+| upstream's per-mode icon textures | **not ported** | deviation above (drawn initial) |
+| activity indicator / IO overlay | **not ported** | as 0.2.27 |
+
+### Upstream defect check
+
+No upstream defect found in this family: `canAcceptTask` and `canAct` are consistent (the task host checks the first, the tick the second), the picker's cycle order is the enum's own declaration order, and the mode is saved under upstream's key and name. The Stirling's "ignore redstone for generation" asymmetry is deliberate upstream behaviour and stays reproduced.
+
+### Changelog (0.2.32)
+
+> **0.2.32 - the alloy smelter's redstone picker.** The smelter screen's
+> `(154, 43)` picker cycles the four upstream redstone modes (a left press
+> advances, a right one retreats) and saves the mode in its block entity, as
+> upstream's `RedstoneControlPickerWidget` does. The mode gates
+> `canAcceptTask` (`hasEnergy()` and not redstone-blocked): a blocked machine
+> advances no craft but keeps its progress, and the picker's own value is
+> synced through the menu. Proven in game: with the red dye recipe's inputs
+> and 64,000 FE pushed, never_active left the output empty, the inputs and the
+> buffer untouched for 100 ticks; one left click to always_active made 12 red
+> dye for exactly the recipe's 1,600 FE (62,400 left). Package: **264,151 B**,
+> sha256 `9dc71a7036ed03f7cd886675ed650c31d766e4127ab9abeebcb9ee8fe91732de`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **SAG mill's powered state and active front** - upstream's shared
+`ProgressMachineBlock`: `powered` is `isActive()` (`canAct() && hasEnergy() &&
+craftingTaskHost.hasTask()`), and the front model switches to the animated
+active texture while it is lit, exactly the shape the Stirling proved in 0.2.29
+and the smelter family reuses. Why it fits the tier: a block state + model
+variant on the existing machine, no new API. In game assertion: place the SAG
+mill with 64,000 FE pushed and a coal in the input, read
+`ctl block` -> `enderio:sag_mill[facing=..., powered=true]` mid-grind, then
+`powered=false` once the craft completes (and `powered=false` with no energy or
+no input); frame the active front in the same leg and invert the powered read in
+the SELFTEST.
+
+## SAG mill powered state and active front (0.2.33, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; the manifest was
+already at this pin, so no recut). Gap 5's remainder for the SAG mill:
+upstream's shared `ProgressMachineBlock` powered state and the active front
+model. Package **0.2.33** (was 0.2.32).
+
+Merge state measured at gate (2026-12-20): GitHub mirror `main` head is
+`0.2.8` (GitLab `main` head `0.2.2`), and PR **#3355**
+(`Update enderio 0.2.32`, branch `submit/enderio-0.2.32`) is **open** - so
+**0.2.33 is unused** on main and in the open PR. No PR action in this slice.
+Gate log: `../_shared/evidence/enderio/sagpowered-0.2.33/gate.log`.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### Gate verdicts (logged first, before any edit)
+
+| Question | Verdict | Evidence |
+|---|---|---|
+| Licence | rank 0, dispatchable | `licence-gate.py enderio` exit 0 (`Unlicense status=ported`) |
+| Registry route | ours on main, Update never Add | `dispatch-gate.py enderio` exit 0 (`OURS on main (status=ported)`) |
+| `powered` state property | expressible | `state_properties` boolean (the Stirling generator's carried declaration) |
+| Active front model | expressible | blockstate variant per `powered` value; the jar's `sag_mill_active.json` is a parent override |
+| Tick write | expressible | `host.set_block_property(pos, "powered", ...)` (the Stirling's AN leg) |
+| Redstone control for the SAG mill | default only | no picker or command is ported for the SAG mill; `saved_redstone_control` reads `always_active` unless the block entity's data carries another |
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, read in place at
+`../_shared/upstream/enderio`):
+
+| Fact | Citation |
+|---|---|
+| `ProgressMachineBlock` registers `POWERED = BlockStateProperties.POWERED`, default false | `foundation/block/ProgressMachineBlock.java` |
+| Every 5 ticks the machine sets `POWERED` to `isActive()` when it differs | `foundation/block/entity/MachineBlockEntity.java:129-139` |
+| The SAG mill's `isActive()` is `canAct() && hasEnergy() && craftingTaskHost.hasTask()` | `content/machines/sag_mill/SagMillBlockEntity.java:173-175` |
+| `canAct()` is `!isRedstoneBlocked()` (the redstone control on the neighbour signal); `serverTick` ticks the task host only under it | `MachineBlockEntity.java:159-165,477-483`; `SagMillBlockEntity.java:99-103` |
+| `hasEnergy()` is the buffer `> 0` (and, upstream, a capacitor installed) | `PoweredMachineBlockEntity.java:105-112` |
+| The jar's blockstate switches `sag_mill_combined` / `sag_mill_active_combined` on `powered`; the active model overrides the front texture | `assets/enderio/blockstates/sag_mill.json`; `models/block/sag_mill_active.json` |
+
+### The change
+
+- `src/runtime.rs`: `sag_has_task(recipe, total)` (a matched recipe with a
+  positive effective FE total) and `sag_powered(can_act, has_energy, has_task)`
+  (upstream's `isActive()` triple).
+- `src/support.rs`: `sag_mill_tick` binds the in-place level, reads the saved
+  redstone control and the neighbour signal into `can_act` (the shared
+  `machine_can_act`; a blocked mill's per-tick usage is 0, so it advances no
+  craft exactly as upstream only ticks the task host under `canAct()`), and
+  writes `powered` from the post-tick state: `step.energy > 0` and
+  `sag_has_task(next_recipe, next_total)`. The no-recipe branch clears it.
+  The pin's setter ignores an unchanged value, so neighbours and clients hear
+  only a change (the Stirling's comment).
+- Content: `powered` boolean on the `enderio:sag_mill` block declaration; the
+  blockstate's eight `facing x powered` variants; `models/block/sag_mill_active.json`
+  (parent `sag_mill`, north = the active front); the jar's
+  `sag_mill_front_active.png` (731 B, Unlicense, no `.mcmeta` in the jar).
+- `tools/e2e.sh`: AH asserts `powered=false` idle, `powered=true` mid-grind
+  (the active front framed in the same leg), `powered=false` after the craft,
+  `powered=false` with no input, and `powered=false` on the no-energy control;
+  it carries its own SELFTEST inversion (reached only by a run starting later
+  in the file - AN's inversion exits first, as the harness header documents).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.32 section: **159 passed** at `7ec3f5b`. RED
+first, hosted (run **50635909325**, `unit.log` EXIT:101): **159 passed; 1
+failed** - `the_sag_mill_is_powered_only_with_energy_a_task_and_no_redstone_block`,
+panic `a grinding mill is lit`; `fmt` EXIT:0, the e2e job skipped by the
+`needs: ladder` gate (`../_shared/evidence/github-actions-probes/enderio/run-50635909325/`).
+
+Green: run **50637014832** `conclusion=success` - **160 passed**, 0 failed
+(159 baseline + 1 new test).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: the run is the push-triggered twin (no dispatch), and
+`gh-slice.sh route enderio --kind full` before it answered
+`ROUTE_BACKEND=github`, `ROUTE_KIND=full`, `ROUTE_RUNNER_LABEL=ubuntu-24.04`
+(rationale: GitHub queued fallback from an unrelated run's queue-stall circuit,
+GH core 87 %, 14 active GitHub-hosted jobs; Cloudflare platform-ineligible,
+Sengi credits-exhausted and Groundbox quota-exhausted at that moment, CircleCI
+token invalid - so GitHub, the first pipeline, ran it). Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`d3e90fd428fc80f7d47b881f003a4982a1f7ff01` carried the exact slice bytes; run
+**50637014832** `conclusion=success`, released launcher 0.2.110 direct.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **160 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **266,359 B**, version inside `0.2.33`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `011cb0375b41ea0393ef55e57d30dc34bef6e4db0ed1e4c67e7a105d3ff53998` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 20 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50637014832, leg AH)
+
+```
+== AH: the SAG mill grinds from FE and its powdered coal feeds the dark steel recipe ==
+  SAG mill state: enderio:sag_mill[facing=north,powered=false]
+  SAG mill idle state: enderio:sag_mill[facing=north,powered=false]
+  fed slots: [{"item":"minecraft:coal","count":1}]
+  grinding state: enderio:sag_mill[facing=north,powered=true]
+  grinding screenshot: .../e2e-shots/sag-ah-active.png
+  ground: powdered coal 1; energy 64000 -> 61600; coal left 0
+  state after the craft: enderio:sag_mill[facing=north,powered=false]
+  stone ground: cobblestone 1; energy 61600 -> 59200
+  state with no input: enderio:sag_mill[facing=north,powered=false]
+  no-energy control after 140 ticks: powdered coal 0, coal 1
+  no-energy control state: enderio:sag_mill[facing=north,powered=false]
+```
+
+Every line is a parsed `ctl block` state: idle false, true while the coal was
+grinding from the pushed 64,000 FE, false on the tick after the craft completed
+(and the buffer still holds 61,600, so the task - not the energy - cleared it),
+false with 59,200 FE and no input, and false on the coal-filled no-energy mill.
+Each phase would fail if the powered write were dropped or pinned to a constant
+(the idle and grinding reads disagree; so do the grinding and completed ones).
+The active-front frame is the differential: `sag-ah-active.png` shows the
+lighter three-bar active front on the mill's north face while `sag-ah.png` shows
+the same face dark after the grinds. `SELFTEST=1` inverts AN's Stirling read
+first (the file's documented order) and exits 1; AH's own inversion is the one
+a run starting later in the file reaches, exactly as AQ's.
+
+Visual: screenshots read-open 20 frame(s), sha256 b0702c3f..., verdict recorded, PNGs deleted
+CI: backend=github (route before the push run: ROUTE_BACKEND=github ROUTE_KIND=full ROUTE_RUNNER_LABEL=ubuntu-24.04, GH core 87%, 14 active GitHub-hosted jobs; run 50637014832 is the push-triggered twin, no dispatch ROUTE_DECISION line); single backend: no other backend tried
+
+The 20 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50637014832/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `sag-ah-active.png` shows the mill's lighter
+three-bar active front with "Energy at 40,100,8: 60800/64000 FE" and the
+accepted push, agreeing with the mid-grind `powered=true`; `sag-ah.png` shows
+the same face dark at 59200 FE; the other 18 are the earlier legs' frames,
+each agreeing with its leg (the SAG menu and ball reads, the alloy smelter
+readouts and its mode/redstone screens, the Stirling burn/capacitor/picker
+reads and its idle/lit pair, the conduit screen, the bundle info, the energy
+push and refusal, the facade and fluid frames).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **SAG `powered` state and active front** (this slice) | **tested** | AH: false idle, true mid-grind with the active front framed, false after the craft, false with no input, false on the no-energy control; unit `the_sag_mill_is_powered_only_with_energy_a_task_and_no_redstone_block`; frame differential `sag-ah-active.png` vs `sag-ah.png` |
+| the SAG mill's redstone control (picker/command) | **not ported** | no picker for the SAG mill; `can_act` reads the saved mode (default `always_active`) |
+| the capacitor requirement of `hasEnergy()` | **deviation** | this port's capacitor scales FE but is not required to accept energy; `has_energy` is the buffer `> 0` |
+| the SAG mill's menu and screen, grinding ball, capacitor | **tested** (earlier slices) | AI, AJ, AM at their pins |
+
+### Upstream defect check
+
+No upstream defect found in this family: the `isActive()` triple, the 5-tick
+change-only write and the active-front blockstate are upstream's own rules and
+are ported as written. The capacitor-requirement deviation and the absent SAG
+redstone picker are recorded deviations, not defect fixes.
+
+### Changelog (0.2.33)
+
+> **0.2.33 - the SAG mill's powered state and active front.** The mill's
+> `powered` block state is upstream's shared `ProgressMachineBlock` read of
+> `isActive()`: lit while the redstone control allows action, the buffer holds
+> FE and a grind is in progress, dark when the craft completes or the buffer or
+> input is empty. The front switches to the jar's active model while lit, and a
+> blocked mill advances no craft (usage 0). Proven in game: false idle, true
+> mid-grind with the active front framed, false after the coal craft, false
+> with no input, false on a no-energy control. Package: **266,359 B**, sha256
+> `011cb0375b41ea0393ef55e57d30dc34bef6e4db0ed1e4c67e7a105d3ff53998`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **SAG mill's redstone picker** - the screen control that makes this
+slice's `can_act` settable, upstream `SagMillScreen.init`'s
+`RedstoneControlPickerWidget` at `(leftPos + 176 - 6 - 16, topPos + 6 + 55)` =
+(154, 61), the same widget the alloy smelter's AQ leg proved. Why it fits the
+tier: a widget on the existing screen plus the already-saved
+`RedstoneControl` field the tick now reads - no new capability. In-game
+assertion: open the SAG mill's screen, right-click the picker to
+`never_active`, push 64,000 FE and a coal, and assert over 100 ticks that
+`ctl screen`/`ctl block` read `powered=false`, the output is empty and the FE
+is unchanged; left-click back to `always_active` and assert the coal grinds
+(powdered coal 1) with `powered=true` mid-grind and exactly 2,400 FE spent, the
+picker's frame read-open in the same leg, with an inverted SELFTEST.
+
+
+## The SAG mill's redstone picker (0.2.34, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+SAG mill's remaining screen widget: upstream `SagMillScreen.init`'s
+`RedstoneControlPickerWidget`, the four `RedstoneControl` modes gating the
+tick's `canAct` (`!isRedstoneBlocked()`). Package **0.2.34** (was 0.2.33).
+
+Merge state measured at gate (2026-12-20): registry `main` (GitHub mirror)
+entry head **0.2.32**, and PR **#3371** (`Update enderio 0.2.33`, branch
+`submit/enderio-0.2.33`) is **open** - so **0.2.34 is unused** on main and in
+the open PR. No PR action in this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| The SAG screen adds `RedstoneControlPickerWidget` at `(leftPos + imageWidth - 6 - 16, topPos + 6 + 55)` = (154, 61), tied to the menu's `getRedstoneControl`/`setRedstoneControl` | `client/content/machines/gui/screen/SagMillScreen.java` |
+| The IO config button sits above it at `(imageWidth - 6 - 16, 6 + 55 - 16 - 2)` = (154, 43); the mode-style widget is not on this screen | `SagMillScreen.java` |
+| `serverTick` runs `craftingTaskHost.tick()` only `if (canAct())`, and `canAct()` is `!isRedstoneBlocked()` | `foundation/block/entity/MachineBlockEntity.java:159-165`; `content/machines/sag_mill/SagMillBlockEntity.java` |
+| `checkIsRedstoneBlocked` sets `isRedstoneBlocked = !redstoneControl.isActive(isRedstonePowered())`; the fresh control is `ALWAYS_ACTIVE` | `MachineBlockEntity.java:86-87,477-478` |
+| The four modes are `isActive(hasSignal)` operators: always `true`, the signal, its inverse, never | `api/io/RedstoneControl.java:23-26` |
+| The mode saves under `MachineNBTKeys.REDSTONE_CONTROL` as its serialized name | `MachineNBTKeys.java:13`; `MachineBlockEntity.java:548,605-608` |
+| The menu syncs the control as its own `EnumSyncSlot` (`MachineMenu`) | `MachineMenu.java:38` |
+| The picker cycles on press (`selectNext(button != RIGHT)`, `shouldAdvanceOnPress = true`) | `RedstoneControlPickerWidget.java`; `BaseEnumPickerWidget.java` |
+
+### The change
+
+- `src/runtime.rs`: `SAG_DATA_REDSTONE` (3) and `SAG_DATA_SLOTS` (4);
+  `SAG_REDSTONE_WIDGET` (`[154, 61, 16, 16]`, with compile-time panel bounds)
+  and `sag_redstone_at`; `sag_write_data` takes the control and writes its id.
+  The picker helpers (`redstone_picker_next/fill/label`) are the shared ones
+  the Stirling's 0.2.30 and the smelter's 0.2.32 slices already factored out.
+- `src/support.rs`: `SagMillScreen` draws the picker (frame, per-mode colour,
+  mode initial), maps a press to the next mode's menu button id (a left press
+  advances, a right one retreats), tooltips it as `Redstone: <mode>`, and its
+  `menu_button` saves the `RedstoneControl` name under the shared
+  `MACHINE_REDSTONE_KEY`. The tick already read the saved control into
+  `can_act`; it now carries it into the menu data, and `/enderio info` on the
+  mill prints `Redstone: <mode>`.
+- Content: `data/enderio/horizon/menu/sag_mill.json` `data_slots` 3 -> 4.
+- `tools/e2e.sh`: leg AR and the SELFTEST/PASS text.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.34),
+  `RECEIPT.md`.
+
+### Recorded deviations
+
+- The picker is a **cycle press** with a coloured mode initial, not upstream's
+  per-mode icon textures; upstream's expanded selection screen
+  (`BaseEnumPickerWidget`'s `SelectionScreen`) is not ported - a left press
+  advances one mode and a right press retreats one (as the Stirling's and the
+  smelter's pickers).
+- The picker's tooltip is the mode's upstream name, not the localized
+  `redstone_control.*` component (the port carries no lang key for it).
+- Upstream syncs the control through the menu's own `EnumSyncSlot` every tick;
+  the port writes it into a menu data slot from the block entity tick (the
+  same shape as the Stirling's and the smelter's pickers).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.33 section: **160 passed** at `7ec3f5b`. RED
+first, with the new API stubbed (`sag_redstone_at` inert, the control not
+written to the data), hosted (run **50644431668**, `unit.log` `EXIT:101`):
+**159 passed; 2 failed** - exactly
+`the_sag_menu_data_carries_progress_total_energy_and_redstone_to_the_wire`
+and `the_sag_redstone_picker_press_cycles_the_four_modes_and_hits_its_square`;
+`fmt` EXIT:0, the e2e job skipped by the `needs: ladder` gate. (A first push,
+run **50642635749**, was red at `fmt` only - hand-written formatting under the
+no-local-rustfmt rule - so it carries no test evidence.)
+
+Green: run **50646936380** `conclusion=success` - **162 passed**, 0 failed,
+0 warnings (160 baseline + the picker test + the content's data-slot support
+test).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: the run is the push-triggered twin (no dispatch), and
+`gh-slice.sh route enderio --kind full --dry-run` before it answered
+`ROUTE_BACKEND=github`, `ROUTE_KIND=full`, `ROUTE_RUNNER_LABEL=ubuntu-24.04`
+(rationale: GitHub primary, GH active 16/20; GH core unknown at that probe).
+Test branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`a418c84b285ef01578c98a60b1964ff2a58377f6` carried the exact slice bytes; run
+**50646936380** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **162 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **266,298 B**, version inside `0.2.34`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `a0f702b12edbd9903f9b3c8fa6e792b08a415e8149c0aed474e16e5d43af0106` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 21 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50646936380, leg AR)
+
+```
+== AR: the SAG mill's redstone picker gates its grinding ==
+  panel origin: 125,16
+  redstone at open: always_active
+  after one right click: never_active
+  never_active after 100 ticks: powdered coal 0, coal 1, energy 64000, state enderio:sag_mill[facing=north,powered=false]
+  after one left click: always_active
+  grinding state: enderio:sag_mill[facing=north,powered=true]
+  always_active: powdered coal 1, energy 61600, coal left 0
+  SAG redstone-picker screenshot: .../sag-ar.png
+```
+
+The two clicks are real client presses on the drawn widget (`ctl click-at` at
+the panel origin + (162, 69)), and each mode was read back from `/enderio info`'s
+`Redstone:` line, not from the click's assumption. Under never_active the
+pushed 64,000 FE and the coal stayed exactly as loaded for 100 ticks, sampled
+every 5: the block read `powered=false` at every sample, the output stayed
+empty and the buffer unchanged. Under always_active the same coal ground to
+powdered coal with `powered=true` mid-grind and the buffer read 61,600 - exactly
+the recipe's 2,400 FE. Both phases would fail if the gate were dropped
+(never_active would grind) or the cost were wrong (always_active would not
+spend exactly 2,400). `SELFTEST=1` inverts AN's earlier assertion first, so the
+inverted run exits before AR; AR carries its own inversion for a run starting
+later in the file.
+
+Visual: screenshots read-open 21 frame(s), sha256 3cdd7002..., cc8de4f7..., 288cf764..., verdict recorded, PNGs deleted
+CI: backend=github (route before the push run: ROUTE_BACKEND=github ROUTE_KIND=full ROUTE_RUNNER_LABEL=ubuntu-24.04, GH active 16/20, GH core unknown; run 50646936380 is the push-triggered twin, no dispatch ROUTE_DECISION line); single backend: no other backend tried
+
+The 21 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50646936380/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `sag-ar.png` shows the SAG Mill screen with the
+green `A` picker at (154, 61), its `Redstone: always_active` tooltip, the
+ground powdered coal in the output and the chat `Redstone: always_active` with
+the final 61,600 FE read - agreeing with AR; the other 20 are the earlier legs'
+frames, each agreeing with its leg (the SAG menu and ball reads, the alloy
+menu/readouts and its mode/redstone screens, the Stirling burn/capacitor/picker
+reads and its idle/lit pair - the lit front window reads a warm ember tint
+against the idle frame's black - the conduit screen, the bundle info, the
+energy push and refusal, the facade and fluid frames).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **redstone picker on the SAG screen** (upstream `RedstoneControlPickerWidget` at (154, 61)) | **tested** | unit `the_sag_redstone_picker_press_cycles_the_four_modes_and_hits_its_square`; AR: one right click always_active -> never_active, one left click back, each read by `/enderio info`; frame `sag-ar.png` read open |
+| **`canAct` gating of the grind** (`!isRedstoneBlocked()`) | **tested** | AR: never_active kept the coal, the empty output, the 64,000 FE and `powered=false` at every sample over 100 ticks; always_active then ground it for exactly 2,400 FE |
+| **the saved control** (`RedstoneControl` name, machine default) | **tested** | the Stirling's `machine_redstone` unit test and support `saved_redstone_control`; AR reads the mode back after each click |
+| **the menu data slot** | **tested** | unit `the_sag_menu_data_carries_progress_total_energy_and_redstone_to_the_wire`; support `the_sag_menu_declares_the_redstone_data_slot` |
+| upstream's expanded selection screen | **not ported** | deviation above (cycle press only) |
+| upstream's per-mode icon textures | **not ported** | deviation above (drawn initial) |
+| grinding-ball durability widget / activity indicator / IO overlay | **not ported** | as 0.2.24/0.2.33 |
+| the capacitor requirement of `hasEnergy()` | **deviation** | this port's capacitor scales FE but is not required to accept energy; `has_energy` is the buffer `> 0` |
+
+### Upstream defect check
+
+No upstream defect found in this family: `canAct` is the same `!isRedstoneBlocked()`
+the task host and the tick both read, the picker's cycle order is the enum's
+own declaration order, and the mode is saved under upstream's key and name. The
+capacitor-requirement deviation is recorded, not a defect fix.
+
+### Changelog (0.2.34)
+
+> **0.2.34 - the SAG mill's redstone picker.** The mill screen's `(154, 61)`
+> picker cycles the four upstream redstone modes (a left press advances, a
+> right one retreats) and saves the mode in its block entity, as upstream's
+> `RedstoneControlPickerWidget` does. The mode gates the tick's `canAct`: a
+> blocked mill grinds nothing and keeps its coal and FE, and the picker's own
+> value is synced through the menu. Proven in game: with a coal and 64,000 FE
+> pushed, never_active left the output empty, the coal and the buffer untouched
+> and `powered=false` at every sample for 100 ticks; one left click to
+> always_active ground it to powdered coal with `powered=true` mid-grind for
+> exactly the recipe's 2,400 FE (61,600 left). Package: **266,298 B**, sha256
+> `a0f702b12edbd9903f9b3c8fa6e792b08a415e8149c0aed474e16e5d43af0106`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **SAG mill's grinding-ball durability widget** - upstream
+`SagMillScreen.init`'s `GrindingBallWidget` at `(142 + leftPos, 39 + topPos)`,
+4 x 16, drawn from the ball wear this port already saves
+(`SAG_BALL_KEY`/`SAG_BALL_DAMAGE_KEY`, the jar's 125,000 durability): a data
+slot carries the remaining wear in per-mille, the widget fills the bar from it
+top-down (`yOffset = ceil(height * (1 - durability))`) and tooltips the ball's
+name and remaining percentage. Why it fits the tier: a widget on the existing
+screen over already-saved data - no new capability. In-game assertion: load a
+dark steel ball into the mill's ball slot, grind one coal, then open the screen
+and assert `/enderio info`'s `Grinding ball: enderio:dark_steel_grinding_ball
+worn 1680/125000` against the frame read-open (the 4 x 16 bar at (142, 39)
+filled to 98.66 % of its height, the differential being a no-ball frame with an
+empty bar), with an inverted SELFTEST.
+
+## The SAG mill's grinding-ball durability widget (0.2.35, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+SAG mill screen's grinding-ball bar: upstream `SagMillScreen.init`'s
+`GrindingBallWidget`, drawn from the wear this port already saves
+(`SAG_BALL_KEY`/`SAG_BALL_DAMAGE_KEY`, the jar's 125,000 durability for the dark
+steel ball). Package **0.2.35** (was 0.2.34).
+
+Merge state measured at gate (2026-12-20): registry `main` (GitHub mirror)
+entry head **0.2.32**, and PR **#3371** (`Update enderio 0.2.34`, branch
+`submit/enderio-0.2.33`) is **open**, carrying 0.2.33 and 0.2.34 - so **0.2.35
+is unused** on main and in the open PR. No PR action in this slice; the
+orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| The screen adds `GrindingBallWidget(142 + leftPos, 39 + topPos)`; the widget is 4 x 16 (`U = 186, V = 31`) | `client/content/machines/gui/screen/SagMillScreen.java` |
+| `renderWidget`: `durability = menu.getGrindingBallDamage()`, `yOffset = (int) Math.ceil(height * (1.0f - durability))`, then the sprite region `(WIDTH, HEIGHT, 0, yOffset, getX(), getY() + yOffset, WIDTH, HEIGHT - yOffset)` - the bar fills top-down | `SagMillScreen.java` (`GrindingBallWidget.renderWidget`) |
+| The tooltip is built only while hovered and `durability > 0`: `grinding_ball.remaining` with `(int)(durability * 100)`, the title, then the main output, bonus output and power use lines | `SagMillScreen.java`; `MachinesLang`; `EIOCommonLang` |
+| `getGrindingBallDamage()` is the remaining fraction: 0 for no ball (or a ball with no durability), else `1 - grindingBallDamage / grindingBallData.durability()` | `content/machines/sag_mill/SagMillBlockEntity.java:82-88` |
+| The menu syncs the wear as a read-only `FloatSyncSlot` and the ball data as a `GrindingBallDataSyncSlot` (a list payload of three floats and an int) | `SagMillMenu.java:26-27`; `GrindingBallDataSyncSlot.java` |
+
+This port saves the same wear (`GrindingBallDamage` beside `GrindingBal`), so
+the widget is a read of already-saved data, as the brief says.
+
+### The change
+
+- `src/runtime.rs`: `SAG_DATA_BALL` (4, the remaining wear in per-mille) and
+  `SAG_DATA_BALL_KIND` (5, the ball's data-map index plus one), so
+  `SAG_DATA_SLOTS` is 6; `SAG_BALL_WIDGET` (`[142, 39, 4, 16]` with
+  compile-time panel bounds) and `sag_ball_at`; `BallWear::remaining_permille`
+  (integer, truncated like the energy bar's per-mille); `sag_ball_offset`
+  (upstream's `ceil(height * (1 - durability))`); `ball_kind`/`ball_from_kind`
+  (a data slot is an int, not an id) and `sag_ball_tooltip` (the remaining
+  percentage and the ball's id); `sag_write_data` takes the loaded ball and
+  writes both slots.
+- `src/support.rs`: `SagMillScreen` draws the bar (a track plus the top-down
+  fill at the widget box), tooltips it, and the tick passes the saved ball to
+  the menu data on both branches (with a recipe, the post-wear ball; without
+  one, the saved ball, so the bar keeps its wear while the mill idles).
+- Content: `data/enderio/horizon/menu/sag_mill.json` `data_slots` 4 -> 6.
+- `tools/e2e.sh`: leg AJ's ball frame measures the bar: the panel origin from
+  `ctl ui`, the mouse parked in the panel's empty corner so no slot tooltip
+  covers the bar, a pixel scan of the 4 x 16 box (`bar_rows`, PIL) at the ball
+  frame and at a no-ball frame on the 68 mill, and the SELFTEST inversion
+  relocated from the ball-slot count to the bar.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.35),
+  `RECEIPT.md`, this section.
+
+### Recorded deviations
+
+- The bar is drawn as primitives (a track and a fill) over the slot area, not
+  as upstream's `grinding_ball_durability` sprite - this port has carried no
+  custom GUI texture since 0.2.24 (the same deviation as the progress and
+  energy bars).
+- The tooltip has two lines (the remaining percentage and the ball's id), not
+  upstream's five (title, main output, bonus output, power use are not shown).
+- The ball's identity rides a second data slot: the pin's `ScreenTooltipEvent`
+  carries `data` and `at` but no slot contents, so the tooltip cannot read the
+  ball slot itself. Upstream syncs the whole `GrindingBallData` as a list
+  payload; a 16-bit int slot can carry only an index.
+- The wear crosses as per-mille (a 16-bit int), truncated, where upstream syncs
+  a float. The offset is the ceiling of the same formula, so 1,680 of 125,000
+  still clips exactly one row.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.34 section: **162 passed** at `7ec3f5b`. RED
+first, with the new API stubbed (`remaining_permille`, `sag_ball_offset`,
+`ball_kind`, `ball_from_kind` and `sag_ball_tooltip` as `todo!()`), hosted
+(run **50655587109**, `unit.log` `EXIT:101`): **161 passed; 3 failed** -
+exactly `the_sag_ball_widget_reads_the_wear_top_down`,
+`the_ball_tooltip_names_the_ball_and_its_remaining_percentage` and
+`the_sag_menu_data_carries_progress_total_energy_redstone_and_the_ball_to_the_wire`;
+`fmt` EXIT:0, the e2e job skipped by the `needs: ladder` gate. (A first push,
+run **50654756184**, was red at `fmt` only - hand formatting under the
+no-local-rustfmt rule - so it carries no test evidence.)
+
+Green: run **50662632260** `conclusion=success` - **164 passed**, 0 failed,
+0 warnings (162 baseline + the widget test + the tooltip test; the menu-data
+test was extended).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: the run is the push-triggered twin (no dispatch), and
+`gh-slice.sh route enderio --kind full --dry-run` before it answered
+`ROUTE_BACKEND=github`, `ROUTE_KIND=full`, `ROUTE_RUNNER_LABEL=ubuntu-24.04`
+(rationale: GitHub primary in the five-pipeline order, GH active 16/20). Test
+branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`635888b5ba44ddfd09d3d49cc516cd18950079c6` carried the exact slice bytes; run
+**50662632260** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **164 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `native-7ec3f5b-f621aa04ff9e built and selected`, `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **268,730 B**, version inside `0.2.35`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `38d6b9dd1d977aa0b5c825637075f8c0e14520207dfa425aa641f0ec9a459556` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 22 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+An earlier full run **50657130444** passed the ladder and built the same package
+but failed the e2e at the new assertion because the pixel helper was called
+with the widget's panel-relative box and no panel origin (`rows=0`, the frame
+itself shows the bar). The helper call was fixed (origin added) and the frame
+kept as evidence; that run's shots were read open and deleted.
+
+### In game at this pin (run 50662632260, leg AJ)
+
+```
+  second grind with the ball: powdered coal 6; energy 61600 -> 59920
+  Machine: enderio:sag_mill
+  Grinding ball: enderio:dark_steel_grinding_ball worn 1680/125000 (123320 FE left)
+  panel origin: 125,16
+  SAG ball screenshot: .../e2e-shots/sag-aj.png
+  ball bar: rows=15 top=1 scale=3
+  no-ball control: powdered coal 1; energy 64000 -> 61600
+  SAG no-ball screenshot: .../e2e-shots/sag-aj-noball.png
+  no-ball bar: rows=0 top=-1 scale=3
+```
+
+The ball frame is the same dark steel ball the `/enderio info` line names
+(`worn 1680/125000`): its bar fills 15 of 16 rows starting at row 1
+(`ceil(16 x 0.01344) = 1`), scanned pixel by pixel in the widget box at GUI
+(142, 39) on the 176 x 208 panel. The no-ball frame is the differential: the
+same screen on the mill that ground its coal with no ball - the track beside
+the empty ball slot and zero fill rows. Both values would fail if the widget
+were dropped (0 rows with a ball) or drew regardless of the wear (16 rows
+without one). `SELFTEST=1` inverts AN's earlier assertion first, so the
+inverted run exits before AJ; AJ carries its own inversion for a run starting
+later in the file.
+
+Visual: screenshots read-open 22 frame(s), sha256 8dc1e5dd..., 4659ae2d..., 809efa58..., verdict recorded, PNGs deleted
+CI: backend=github (route before the push run: ROUTE_BACKEND=github ROUTE_KIND=full ROUTE_RUNNER_LABEL=ubuntu-24.04, GH active 16/20; run 50662632260 is the push-triggered twin, no dispatch ROUTE_DECISION line); single backend: no other backend tried
+
+The 22 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50662632260/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `sag-aj.png` shows the SAG Mill screen with the dark
+steel ball (count 23) in slot 305, the orange bar beside it filled from row 1,
+and the chat `Grinding ball: ... worn 1680/125000 (123320 FE left)` -
+agreeing with AJ; `sag-aj-noball.png` shows the same screen on the no-ball mill
+with the empty track; the other 20 are the earlier legs' frames, each agreeing
+with its leg (the alloy smelter world/menu/mode/picker reads, the bundle read,
+the energy push and refusal, the facade and fluid frames, the SAG active/idle
+fronts and menu, the redstone picker, the conduit screen, and the Stirling
+burn/menu/capacitor/lit-idle/picker frames).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **grinding-ball durability widget** (upstream `GrindingBallWidget` at (142, 39), 4 x 16) | **tested** | unit `the_sag_ball_widget_reads_the_wear_top_down`; AJ: ball bar `rows=15 top=1`, no-ball bar `rows=0 top=-1`, both frames read open |
+| **the wear data slot** (per-mille, truncated) and **the ball kind slot** | **tested** | unit `the_sag_menu_data_carries_progress_total_energy_redstone_and_the_ball_to_the_wire`; support `the_sag_menu_declares_every_data_slot`; AJ's `/enderio info` line names the same ball and wear |
+| **the widget's tooltip** (remaining % + ball id) | **tested** | unit `the_ball_tooltip_names_the_ball_and_its_remaining_percentage`; not clickable in game (upstream's widget is also not), no tooltip frame claimed |
+| upstream's five-line tooltip (title, main/bonus output, power use) | **not ported** | deviation above; the multipliers are on the ball line already |
+| the sprite texture of the bar | **not ported** | deviation above (drawn primitives, as every SAG widget since 0.2.24) |
+| activity indicator / IO overlay | **not ported** | next slice (below) |
+| the capacitor requirement of `hasEnergy()` | **deviation** | this port's capacitor scales FE but is not required to accept energy; `has_energy` is the buffer `> 0` |
+
+### Upstream defect check
+
+No upstream defect found in this family: the widget reads the same
+`getGrindingBallDamage()` the block entity saves, the offset is the ceiling of
+the same formula, and the tooltip is gated on a positive durability there and
+here. The truncated per-mille sync is a deviation of transport (a 16-bit int
+slot), not a defect fix.
+
+### Changelog (0.2.35)
+
+> **0.2.35 - the SAG mill's grinding-ball durability widget.** The mill
+> screen's `(142, 39)` 4 x 16 bar draws the loaded ball's remaining durability
+> top-down from the wear the machine saves (upstream's `GrindingBallWidget`:
+> `ceil(height x (1 - durability))` clipped off the top), and hovering it
+> tooltips the remaining percentage and the ball's id. The wear and the ball's
+> kind cross the menu as two data slots (per-mille and data-map index), since
+> the pin's tooltip event carries no slot contents. Proven in game: with a dark
+> steel ball at 1,680 of its 125,000 worn, the bar scanned 15 of 16 rows from
+> row 1, and a no-ball mill's frame scanned zero rows; both frames read open.
+> Package: **268,730 B**, sha256
+> `38d6b9dd1d977aa0b5c825637075f8c0e14520207dfa425aa641f0ec9a459556`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **SAG mill's activity indicator** - upstream `SagMillScreen.init`'s
+`ActivityWidget(leftPos + 153, topPos + 89, menu::getMachineStates, true)`,
+16 x 16: the highest-priority machine state (`MachineStateType` icon) with a
+tooltip naming the state(s), idle when none. The port already knows the states
+it reports (`powered`, the redstone control, a waiting finished craft), so the
+widget is a draw plus a tooltip over existing reads, no new capability. In-game
+assertion: push a coal and 64,000 FE into a mill, open the screen and assert the
+indicator's fill colour is the active state's while grinding (the frame
+read-open, pixel-scanned in its 16 x 16 box at (153, 89)) and the idle colour
+100 ticks after the craft when no input remains, with the differential being
+the two frames' colour counts, and an inverted SELFTEST.
+
+## The SAG mill's activity indicator (0.2.36, 2026-12-20)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+SAG mill screen's activity indicator: upstream `SagMillScreen.init`'s
+`new ActivityWidget(leftPos + 153, topPos + 89, menu::getMachineStates, true)`,
+16 x 16, drawn from the machine state set this port already knows. Package
+**0.2.36** (was 0.2.35).
+
+Merge state measured at gate (2026-12-20): registry `main` (GitHub mirror)
+entry head **0.2.32**, and PR **#3371** (`Update enderio 0.2.35`, branch
+`submit/enderio-0.2.33`) is **open**, carrying 0.2.33 through 0.2.35 - so
+**0.2.36 is unused** on main and in the open PR. No PR action in this slice;
+the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| The screen adds `ActivityWidget(153 + leftPos, 89 + topPos, menu::getMachineStates, true)`, 16 x 16 | `client/content/machines/gui/screen/SagMillScreen.java:52` |
+| The widget draws the state with the **highest priority number**, falls back to `MachineState.IDLE` when the set is empty, and blits a per-type sprite | `client/content/machines/gui/widget/ActivityWidget.java` (`renderWidget`) |
+| `MachineStateType` priorities: `ACTIVE(0)`, `IDLE(1)`, `ERROR(2)`, `DISABLED(3)` | `foundation/state/MachineStateType.java` |
+| The tooltip (hover only) lists every state's line, dropping `ACTIVE` when more than one is set; an empty list shows `STATUS_IDLE` | `ActivityWidget.updateTooltip` |
+| The instances and their en_us lines: `ACTIVE` "The machine is active", `EMPTY_INPUT` (IDLE) "There is no item in the input", `NO_POWER` (ERROR) "There is not enough power to use the machine", `FULL_OUTPUT` (ERROR) "There is not enough room for the output", `REDSTONE` (DISABLED) "The machine is blocked by redstone" | `foundation/state/MachineState.java`; `MachinesLang.STATUS_*`; `enderio/src/generated/resources/assets/enderio/lang/en_us.json:593-603` |
+| The set is maintained by the machine: `ACTIVE` every 5 ticks from `isActive()` = `canAct && hasEnergy && hasTask`; `REDSTONE` from `!redstoneControl.isActive(signal)`; `NO_POWER` from energy stored <= 0; `NO_CAPACITOR` from a missing capacitor | `foundation/block/entity/MachineBlockEntity.java:132-140,478`; `PoweredMachineBlockEntity.java:128,239` |
+| A crafting task sets `EMPTY_INPUT` while its recipe does not match the input, and `FULL_OUTPUT` when a finished craft cannot place its outputs | `foundation/task/CraftingMachineTask.java:72-77,151-166` |
+
+This port already saves and reads all of the inputs those states derive from
+(the `powered` read, the redstone control, the waiting craft, the buffer), so
+the widget is a draw plus a tooltip over existing reads.
+
+### The change
+
+- `src/runtime.rs`: `MachineStateType` (the four upstream types with their
+  priorities and serialized names), `MachineState` (the five instances this
+  mill can report, their type, bit and en_us line, `ALL` in tooltip order),
+  `machine_state_mask`, `sag_states(can_act, has_energy, has_task,
+  input_matches, output_full)`, `activity_state` (highest priority, ties
+  keeping the earlier declared state), `activity_type` (IDLE when empty),
+  `activity_fill`/`activity_label` (green A active, grey I idle, red ! error,
+  dark red R disabled) and `activity_tooltip` (upstream's filter: ACTIVE is
+  dropped beside others, IDLE when empty). `SAG_ACTIVITY_WIDGET` is
+  `[153, 89, 16, 16]` with compile-time panel bounds and `sag_activity_at`.
+  `SAG_DATA_STATES` (6) carries the set as a mask and `SAG_DATA_SLOTS` is 7;
+  `sag_write_data` now takes one `SagMenuData` record (the wire values, a
+  struct because the clippy argument limit is a real API smell).
+- `src/support.rs`: `SagMillScreen` draws the indicator (a framed colour
+  square plus the type's initial at the widget box), tooltips every reported
+  state, and `sag_mill_tick` writes the mask on both branches: with a recipe,
+  from `can_act`, the post-spend buffer, the post-tick task, whether the input
+  slot still holds an item and whether a finished craft waits for output
+  room; without one, from `can_act`, the saved buffer and no task/input match.
+- Content: `data/enderio/horizon/menu/sag_mill.json` `data_slots` 6 -> 7.
+- `tools/e2e.sh`: leg AS, the `box_pixels` helper (a GUI-space colour count
+  over a widget box), the leg index and the SELFTEST chain comment.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.36),
+  `RECEIPT.md`, this section.
+
+### Recorded deviations
+
+- The icon is a framed colour square with the type's initial, not upstream's
+  per-type sprite - this port has carried no custom GUI texture since 0.2.24
+  (the same deviation as the progress, energy and ball bars).
+- The tooltip lines are upstream's en_us English text; the port carries no
+  lang key for them (the redstone picker's tooltip deviation is the same).
+- Upstream's state set has no defined order; the port's tooltip order is its
+  declaration order (deterministic).
+- `NO_CAPACITOR` is **not ported**: the port's capacitor is optional (its
+  `has_energy` is the buffer, recorded at 0.2.20), so an empty capacitor slot
+  is not an error here; porting it would mask ACTIVE on every rig without a
+  capacitor. `FULL_OUTPUT` is ported from the waiting craft.
+- Upstream refreshes ACTIVE every 5 ticks through a block update; the port
+  writes the whole set into the menu data every tick it changes.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.35 section: **164 passed** at `7ec3f5b`. RED
+first, with the new rule functions stubbed (`todo!()`), hosted (run
+**50670648572**, `unit.log` `EXIT:101`): **165 passed; 5 failed** - exactly
+`machine_states_keep_upstreams_types_and_priorities`,
+`the_sag_state_set_is_upstreams`,
+`the_activity_widget_draws_the_highest_priority_state`,
+`the_activity_indicator_is_coloured_and_labelled_per_state_type` and
+`the_activity_tooltip_names_the_states_and_drops_active_beside_others`;
+`fmt` EXIT:0, the e2e job skipped by the `needs: ladder` gate.
+
+Green: run **50680409311** `conclusion=success` - **170 passed**, 0 failed,
+0 warnings. Intermediate red runs on the way, kept honestly: **50672470922**
+(fmt only), **50674943276** (one new test's expected set was wrong - a blocked,
+input-less mill also reports EMPTY_INPUT, mask 22; the code was right),
+**50675543458** (`clippy::too_many_arguments` after the seventh data slot -
+fixed by grouping the wire values into `SagMenuData`), **50676572533** (fmt: a
+struct literal over `struct_lit_width` stays vertical), **50679549025**
+(`E0631`: `BallWear::remaining_permille` takes `&self`, so the option needs
+`as_ref()` before `map_or`).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent from the run: it is the push-triggered twin (no
+dispatch). The routing decision taken before it (the refused duplicate
+dispatch) printed `ROUTE_DECISION backend=github kind=full
+runner_label=ubuntu-24.04` with `GH_ACTIVE_JOBS=16`, `GH_CONCURRENT_LIMIT=20`,
+`GH_HEALTH=ready core=83%` - GitHub primary in the five-pipeline order. Test
+branch `AdLf0208/ender_io` @ `0bb1cca5ebc79a1260e5a36c17747f2ee8442e1a`
+carried the exact slice bytes; run **50680409311** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **170 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **273,833 B**, version inside `0.2.36`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `274d3d5c32957d2b976fd86990878699daa2b90f8103329904eafb2180c42255` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 24 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50680409311, leg AS)
+
+```
+== AS: the SAG mill's activity indicator shows the active state while grinding and idle after ==
+  panel origin: 125,16
+  SAG active screenshot: .../e2e-shots/sag-as-active.png
+  active indicator: count=1602
+  after the craft: powdered coal 1, coal left 0, state enderio:sag_mill[facing=north,powered=false]
+  SAG idle screenshot: .../e2e-shots/sag-as-idle.png
+  idle indicator: active count=0, idle count=1665
+```
+
+The active frame is the same 16 x 16 box upstream puts the widget in
+(153, 89) on the 176 x 208 panel, scanned pixel by pixel: 1,602 pixels of the
+ACTIVE green while the mill grinds a coal with 64,000 FE pushed. The idle
+frame is the differential: 100 ticks after the craft, with the coal consumed
+and the block `powered=false`, the ACTIVE colour is gone (0) and 1,665 pixels
+of the IDLE grey are drawn. Both counts would fail if the widget were dropped
+(0 active while grinding) or drew the wrong state (the active colour after the
+craft). `SELFTEST=1` inverts AN's earlier assertion first, so the inverted run
+exits before AS; AS carries its own inversion for a run starting later in the
+file.
+
+Visual: screenshots read-open 24 frame(s), sha256 cb19b52a sag-as-active, a32caedb sag-as-idle (every frame's full hash in ../_shared/evidence/enderio/shots-50680409311/shots-manifest.txt), verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 from the routing decision; run 50680409311 is the push-triggered twin); single backend: no other backend tried
+
+The 24 frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50680409311/`, read-open against each leg's
+parsed assertions, then deleted with `shots-manifest.txt` and
+`visual-verdict.txt` kept): `sag-as-active.png` shows the SAG Mill screen with
+the green `A` activity indicator at (153, 89) while grinding (and the picker
+above it also green `A`); `sag-as-idle.png` shows the same screen after the
+craft with the indicator grey `I` and the picker still `A`; the other 22 are
+the earlier legs' frames, each agreeing with its leg (the alloy smelter
+world/menu/mode/picker reads, the bundle read, the energy push, the facade,
+the fluid tank, the SAG mill active/idle fronts and menu and ball frames, the
+redstone picker, the conduit screen, and the Stirling burn/menu/capacitor/
+lit-idle/picker frames).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **activity indicator** (upstream `ActivityWidget` at (153, 89), 16 x 16) | **tested** | unit `the_sag_activity_widget_is_upstreams_and_hits_its_square`; AS: active `count=1602`, idle `active count=0, idle count=1665`, both frames read open |
+| **the state set** (ACTIVE, EMPTY_INPUT, NO_POWER, FULL_OUTPUT, REDSTONE) | **tested** | unit `the_sag_state_set_is_upstreams`, `machine_states_keep_upstreams_types_and_priorities`; AS proves ACTIVE and EMPTY_INPUT in game |
+| **highest-priority choice** and the tooltip filter | **tested** | unit `the_activity_widget_draws_the_highest_priority_state`, `the_activity_tooltip_names_the_states_and_drops_active_beside_others` |
+| **the state data slot** | **tested** | unit `the_sag_menu_data_carries_progress_total_energy_redstone_and_the_ball_to_the_wire`; support `the_sag_menu_declares_every_data_slot` |
+| per-type sprite icons | **not ported** | deviation above (drawn primitives) |
+| `NO_CAPACITOR` state | **not ported** | deviation above (the port's capacitor is optional) |
+| IO config overlay | **not ported** | as 0.2.24 |
+
+### Upstream defect check
+
+No upstream defect found in this family: the widget draws the maximum of the
+same priorities the enum declares, the tooltip filter is the same, and the
+states come from the same `isActive`/`matches`/`placeOutputs` predicates the
+port already mirrors. The `NO_CAPACITOR` omission is a recorded deviation of
+this port's capacitor model, not a defect fix.
+
+### Changelog (0.2.36)
+
+> **0.2.36 - the SAG mill's activity indicator.** The mill screen's
+> `(153, 89)` 16 x 16 indicator draws its highest-priority machine state -
+> active, idle, error (no power or output full) or redstone-disabled - and
+> tooltips every state it reports, as upstream's `ActivityWidget` does. The
+> state set crosses the menu as one mask in a seventh data slot. Proven in
+> game: while a coal ground with 64,000 FE pushed, the indicator's box scanned
+> 1,602 pixels of the ACTIVE fill; 100 ticks after the craft, with the coal
+> consumed and `powered=false`, it scanned 0 ACTIVE and 1,665 IDLE pixels.
+> Package: **273,833 B**, sha256
+> `274d3d5c32957d2b976fd86990878699daa2b90f8103329904eafb2180c42255`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **SAG mill's IO config overlay** - upstream `SagMillScreen.init`'s
+`addIOConfigOverlay(1, leftPos + 7, topPos + 125, 162, 76)` plus its
+`addIOConfigButton` at `(imageWidth - 6 - 16, 6 + 55 - 16 - 2)`: the screen's
+per-face item/energy IO configuration, drawn over the per-side data the port
+already saves (`insert`/`extract` masks, the ENERGY faces). Why it fits the
+tier: a screen overlay and button over already-saved configuration - no new
+capability. In-game assertion: with the overlay opened on a mill, assert a
+face's drawn mode changes from the saved readout after a click
+(`/enderio info` agreeing), and that a blocked push is refused on a face set
+to input, with an inverted SELFTEST.
+
+## The SAG mill's IO config overlay (0.2.37, 2026-12-21)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+SAG mill's IO config overlay and button: upstream `SagMillScreen.init`'s
+`addIOConfigOverlay(1, leftPos + 7, topPos + 125, 162, 76)` and
+`addIOConfigButton(leftPos + imageWidth - 6 - 16, topPos + 6 + 55 - 16 - 2)`,
+drawn over the per-face IO configuration the machine saves. Package
+**0.2.37** (was 0.2.36).
+
+Merge state measured at gate (2026-12-21): registry `main` (GitHub mirror)
+entry head **0.2.32**, and PR **#3371** (`Update enderio 0.2.36`, branch
+`submit/enderio-0.2.33`) is **open**, carrying 0.2.33 through 0.2.36 - so
+**0.2.37 is unused** on main and in the open PR. No PR action in this slice;
+the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| `IOMode`: `NONE(0)`, `PUSH(1)`, `PULL(2)`, `BOTH(3)`, `DISABLED(4)`; `canInput` = none/pull/both, `canOutput` = none/push/both, `canConnect` = all but disabled | `api/io/IOMode.java` |
+| `IOConfig` is one `Map<Direction, IOMode>` per machine, default `empty()` (every side `NONE`), saved as `{Modes:{<side>:"<name>"}}` | `foundation/io/IOConfig.java` |
+| A cycle walks the enum's ordinals and skips unsupported modes | `api/io/IOConfigurable.java` (`getNextIOMode`) |
+| `MachineInventory.getForSide`: null for `DISABLED`; a `Wrapped` handler refuses inserts when `!canInput()` and extracts when `!canOutput()`, plus the layout gates | `foundation/inventory/MachineInventory.java` |
+| The SAG mill's layout: input insert-only, four outputs extract-only, grinding ball insert-only, capacitor neither | `content/machines/sag_mill/SagMillBlockEntity.java:140-151` |
+| `MachineEnergyStorage.getForSide` applies the same face modes to the energy buffer | `foundation/io/energy/MachineEnergyStorage.java:148-186` |
+| The overlay at `(7, 125, 162, 76)` is a 3D block preview; a right click on the selected face calls `cycleIOMode` (or a packet) | `client/foundation/widgets/ioconfig/IOConfigOverlay.java` |
+| The button at `(154, 43)`, 16 x 16, toggles the overlay | `SagMillScreen.java`; `IOConfigButton.java` |
+
+### The change
+
+- `src/runtime.rs`: `MachineIOMode` (the five modes with upstream's flags,
+  names, ordinals and cycle), `MachineIOConfig` (six faces, three bits per
+  face over two wire slots), the button and overlay geometry
+  (`SAG_IO_BUTTON` (154, 43), `SAG_IO_OVERLAY`, six `SAG_IO_CELLS`), the
+  button-id codec (`IO_TOGGLE_BUTTON` 8, `IO_MODE_BUTTON_BASE` 16 +
+  `face * 5 + mode`), the SAG slot policy (input and ball insert, outputs
+  extract), `io_mode_fill`/`FACE_LABELS`, and `SagMenuData.io/io_open` with
+  `SAG_DATA_IO_A/B/OPEN` (slots 7..9, ten in all).
+- `src/support.rs`: `io_config`/`io_overlay` in the machine's compound
+  (face-name strings, int flag); the tick carries both into the menu data;
+  `/enderio info` prints `IO:` and `IO overlay:`; the screen draws the IO
+  button and, when open, the strip with one cell per face (face label, mode
+  colour, mode initial); a press on the button toggles, a press on a cell
+  cycles that face (left next, right previous), and the server half writes
+  them in `menu_button`. `SagItems`/`SagEnergy` answer the faces whose mode
+  is not both-ways, registered `before_game` over the block entity type, so a
+  `pull` face takes a hopper's items and FE while `push`/`disable` refuse.
+- Content: `data/enderio/horizon/menu/sag_mill.json` `data_slots` 7 -> 10.
+- `tools/e2e.sh`: leg AT and the SELFTEST/PASS text.
+- `README.md`, `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.37),
+  `RECEIPT.md`.
+
+### Recorded deviations
+
+- The overlay is a **2D strip** of six face cells, not upstream's 3D block
+  preview with raycast face selection: the pin's screen API draws rectangles
+  and text only (`DrawContext` has no 3D item/block preview).
+- The strip sits at **y = 105** (the band above the player inventory), not
+  upstream's (7, 125, 162, 76): the pin routes a press over a menu slot to
+  the slot and never to `screen_click`, so the clickable cells must not cover
+  inventory slots. It also covers the vanilla "Inventory" label while open.
+- The IO modes are keyed by **world** faces, not machine-local sides rotated
+  by the block's facing (upstream's `translateIOSide`): the port's other face
+  data is world-keyed, and the rotation is unobservable from automation.
+- A cell press cycles with a left press forward and a right press back;
+  upstream's overlay cycles on **right** click only.
+- The overlay's open flag is saved in the block entity and synced through a
+  data slot; upstream keeps it client-side in the widget.
+- A `DISABLED` face still answers a handler that refuses everything: the
+  pin's capability table cannot remove the game's own provider for a face.
+- The NBT key is `io_config` (the port's plain-key convention) holding face
+  name strings directly, not upstream's `enderio:io_config` attachment with
+  a `Modes` map.
+- `PUSH`/`PULL` gate external access only; the machine's own forced push/pull
+  (upstream's `distributeResources`) is not ported (no machine-side
+  auto-output exists in this port yet).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.36 section: **170 passed** at `7ec3f5b`. RED
+first, with the new API stubbed (`can_input`/`can_output` always true, the
+packing/line/button/slot helpers inert, the NBT reader empty, the menu at
+seven slots), hosted (run **50698605764**, `unit.log` `EXIT:101`):
+**171 passed; 7 failed** - the six new runtime tests plus
+`the_io_config_round_trips_through_the_machine_compound` (the eighth new
+test, the geometry one, asserts constants that were already final, so it
+passed at red). `fmt` EXIT:0, the e2e job skipped by the `needs: ladder`
+gate. (An earlier push, run **50690381890**, was red at `fmt` only -
+hand-written formatting under the no-local-rustfmt rule - so it carries no
+test evidence.)
+
+Green: run **50718925908** `conclusion=success` - **178 passed**, 0 failed,
+0 warnings (170 baseline + 8 new tests).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: it is the push-triggered twin (no dispatch). The
+routing decision taken earlier (`gh-slice.sh route enderio --kind full
+--dry-run`) answered `ROUTE_BACKEND=github`, `ROUTE_KIND=full`,
+`ROUTE_RUNNER_LABEL=ubuntu-24.04` with `GH_ACTIVE_JOBS=19`,
+`GH_CONCURRENT_LIMIT=20` - GitHub primary in the five-pipeline order. Test
+branch `AdLf0208/ender_io` @ `030495fbe4bd80775fd4c76c6bed3dbe4b29b5a4`
+carried the exact slice bytes; run **50718925908** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **178 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **285,781 B**, version inside `0.2.37`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `387031ce259aa021cd7dfdc794234e3803144d5b5f9e8340a79e9aaf4554b98e` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 28 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50718925908, leg AT)
+
+```
+== AT: the SAG mill's IO config overlay cycles a face and gates its automation ==
+  panel origin: 125,16
+  overlay at open: closed
+  after the IO button: open
+  overlay panel pixels: before count=0, after count=846
+  overlay frame pixels: before count=0, after count=3087
+  IO at open: none
+  after one press on north: north=push
+  after two presses on north: north=pull
+  north cell pull colour: count=288
+  pull face: coal in the mill 1
+  after a right press on north: north=push
+  push face: coal in the mill 1, in the hopper 1
+  north cell push colour: count=333
+  push face energy: 0 FE accepted
+  pull face energy: 1000 FE accepted
+```
+
+The IO button is a real client press at the panel origin + (162, 51), each
+mode read back from `/enderio info`'s `IO:` line, never from the click's
+assumption. The overlay's pixels are the differential: the strip's panel fill
+and frame are absent before the press (0, 0) and drawn after (846, 3,087).
+With the hopper holding one coal beside the mill's north face: under `pull`
+the coal entered the mill (1) while under `push` the mill kept exactly its
+one coal and the hopper kept its own (1, 1); the energy push on the same face
+accepted exactly 1,000 FE under `pull` and 0 under `push`. Every phase would
+fail if the face modes were ignored (push would take the coal, pull would
+refuse it) or the overlay did not draw (the cell colour counts would be 0).
+
+Visual: screenshots read-open 4 frame(s) (this slice's AT frames), sha256 b3d8ccd2 sag-at-before, 5c2e9e88 sag-at-open, 2277f588 sag-at-pull, 95c9411c sag-at-push (every frame's full hash in ../_shared/evidence/enderio/shots-50718925908/shots-manifest.txt), verdict recorded, PNGs deleted
+CI: backend=github (route before the push run: ROUTE_BACKEND=github ROUTE_KIND=full ROUTE_RUNNER_LABEL=ubuntu-24.04; run 50718925908 is the push-triggered twin, no dispatch ROUTE_DECISION line); single backend: no other backend tried
+
+The four AT frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50718925908/`, read-open against the
+leg's parsed assertions, then deleted with `shots-manifest.txt` kept):
+`sag-at-before.png` shows the mill screen with no strip, the "Inventory"
+label and the chat `IO: none` / `IO overlay: closed`; `sag-at-open.png`
+shows the strip of six cells, each `N`, with the `IO config` tooltip and
+`IO overlay: open`; `sag-at-pull.png` shows the north cell with its green
+top edge and `I`, the `IO north: pull` tooltip and `IO: north=pull` in the
+chat; `sag-at-push.png` shows the same cell orange with `O`, the
+`IO north: push` tooltip and `IO: north=push`. Each agrees with the
+assertion it accompanies.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **IO config overlay on the SAG screen** (button at (154, 43), the strip at (7, 105)) | **tested** | unit `the_io_button_and_cells_hit_their_squares_inside_the_overlay`; AT: button press opens (panel 0 -> 846 px, frame 0 -> 3,087 px), frame read open |
+| **per-face IO mode cycle** (`none`, `push`, `pull`, `both`, `disable`) | **tested** | unit `the_io_mode_carries_upstreams_flags_and_cycles_its_five_modes`; AT: north none -> push -> pull by two presses and pull -> push by a right one, each read by `/enderio info` |
+| **the saved IO config** (`io_config` compound, face names) | **tested** | support `the_io_config_round_trips_through_the_machine_compound`; AT reads it back through `info` after each click |
+| **the menu data slots** (two packed values + the flag) | **tested** | unit `the_io_config_packs_six_faces_into_two_wire_slots_and_round_trips`, `the_sag_menu_data_carries_the_io_config_and_the_overlay_flag`; support `the_sag_menu_declares_every_data_slot` |
+| **the face-gated item handler** (`SagItems`, before_game) | **tested** | unit `the_sag_slot_policy_is_upstreams_layout_and_a_face_follows_its_mode`; AT: hopper coal in under pull, refused under push |
+| **the face-gated energy handler** (`SagEnergy`, before_game) | **tested** | AT: 0 FE under push, exactly 1,000 under pull |
+| upstream's 3D preview and raycast face selection | **not ported** | deviation above (2D strip; the pin draws no 3D preview) |
+| upstream's client-side overlay state | **deviation** | saved in the block entity and synced by a data slot |
+| the machine's own forced push/pull (`distributeResources`) | **not ported** | deviation above; external access is gated |
+| the IO overlay on the smelter and Stirling screens | **not ported** | this slice is the SAG mill's (the shared widget is reusable) |
+
+### Upstream defect check
+
+No upstream defect found in this family: `IOMode`'s flags are internally
+consistent with the wrappers that read them (`getForSide` refuses exactly
+what `canInput`/`canOutput` deny), the cycle is the enum's own order, and the
+overlay's button coordinates are the ones the screen's layout has room for.
+The 2D strip is a deviation forced by the pin's drawing surface, not a
+defect fix.
+
+### Changelog (0.2.37)
+
+> **0.2.37 - the SAG mill's IO config overlay.** The mill screen's (154, 43)
+> button opens upstream's per-face IO configuration panel: one cell per face
+> cycles its `IOMode` (`none`, `push`, `pull`, `both`, `disable`), saved in
+> the machine and shown by `/enderio info` (`IO:` and `IO overlay:`). The
+> mill's item and energy handlers obey it: a `pull` face takes a hopper's
+> coal and FE, a `push` face refuses both. Proven in game: the strip's panel
+> and frame pixels went 0 -> 846 / 0 -> 3,087 on the button press; north
+> cycled none -> push -> pull; the hopper's coal entered under pull and was
+> refused under push (mill 1, hopper 1); the energy push took exactly 1,000
+> FE under pull and 0 under push. Package: **285,781 B**, sha256
+> `387031ce259aa021cd7dfdc794234e3803144d5b5f9e8340a79e9aaf4554b98e`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **IO config overlay on the alloy smelter and Stirling generator** - the
+same `IOConfigOverlay`/`IOConfigButton` pair upstream's `AlloySmelterScreen`
+and `StirlingGeneratorScreen` inherit from `MachineScreen`: the shared strip
+(already in `runtime.rs`) drawn from each screen's own IO data slots and
+gated by each machine's `SagItems`-style handler. Why it fits the tier: the
+same widget and the same already-saved configuration, no new capability.
+In-game assertion: on the smelter at (86, 8), open the IO overlay, set its
+south face to `pull`, and assert a hopper's coal enters only then (and 0 FE
+under `push`), with `/enderio info` agreeing and an inverted SELFTEST.
+
+## The IO config overlay on the alloy smelter and Stirling generator (0.2.38, 2026-12-21)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+shared `IOConfigOverlay`/`IOConfigButton` pair on the alloy smelter's and the
+Stirling generator's screens: the SAG mill's widget (0.2.37) generalized, each
+screen drawing it from its own IO data slots and each machine's item/energy
+handlers obeying it. Package **0.2.38** (was 0.2.37).
+
+Merge state measured at gate (2026-12-21): registry `main` entry head
+**0.2.32**, and PR **#3371** (`Update enderio 0.2.36`, branch
+`submit/enderio-0.2.33`) **open**, carrying 0.2.33 through 0.2.36 - so
+**0.2.38 is unused** on main and in the open PR. No PR action in this slice;
+the orchestrator publishes.
+
+Gate commands (both exit 0, before any edit):
+
+| Command | Line |
+|---|---|
+| `python3 var/autopilot/licence-gate.py enderio` | `enderio: Unlicense  status=ported -> dispatchable` |
+| `python3 var/autopilot/dispatch-gate.py enderio` | `enderio: registry -> OURS on main (status=ported): publish an Update, never an Add` |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta`
+(`9d35cace6895f451b4478a8608ff0fa0506530a5`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| The IO button is one per screen: smelter `(imageWidth - 6 - 16, 6 + 55 - (16 + 2) * 2)` = (154, 25), Stirling `(imageWidth - 6 - 16, 24)` = (154, 24), SAG (154, 43) | `AlloySmelterScreen.init`; `StirlingGeneratorScreen.init`; `SagMillScreen.init` |
+| The overlays: smelter `addIOConfigOverlay(1, leftPos + 7, topPos + 114, 162, 87)`, Stirling `(7, 83, 162, 76)`, SAG `(7, 125, 162, 76)` | same files |
+| Both screens inherit the button/overlay helpers from `MachineScreen` | `MachineScreen.addIOConfigButton/Overlay` |
+| The smelter's layout: three input slots, an output, a capacitor | `AlloySmelterBlockEntity.createInventoryLayout` |
+| The generator's layout: one burnable fuel slot, a capacitor | `StirlingGeneratorBlockEntity.createInventoryLayout` |
+| `MachineInventory.getForSide` wraps the side by its `IOMode` (`canInput`/`canOutput`), `MachineEnergyStorage.getForSide` the same | `foundation/inventory/MachineInventory.java`; `foundation/io/energy/MachineEnergyStorage.java` |
+
+### The change
+
+- `src/runtime.rs`: the IO widget is shared, not SAG-only - `io_button_at(button,
+  at)` and `io_cell_at(cells, at)` replace the SAG-bound hit helpers;
+  `ALLOY_IO_BUTTON` (154, 25), `ALLOY_IO_OVERLAY` (7, 105, 162, 21),
+  `ALLOY_IO_CELLS`, `STIRLING_IO_BUTTON` (154, 24), `STIRLING_IO_OVERLAY`
+  (30, 63, 144, 21) and `STIRLING_IO_CELLS` (the Stirling strip starts right of
+  the capacitor slot and ends at the inventory row - the same recorded position
+  deviation the SAG mill's carries); `io_config_from`/`io_open_from`;
+  `ALLOY_DATA_IO_A/B/OPEN` (slots 5-7, `ALLOY_DATA_SLOTS` 8) and
+  `STIRLING_DATA_IO_A/B/OPEN` (slots 4-6, `STIRLING_DATA_SLOTS` 7);
+  `AlloyMenuData`/`StirlingMenuData` (the wire values grouped as the SAG's
+  `SagMenuData` is), their write functions carrying the IO config and the
+  overlay flag; `MachineKind` (the three machines' container layouts and energy
+  facts) replacing the SAG-only slot policy.
+- `src/support.rs`: the SAG's IO draw/press/tooltip/menu-button code extracted
+  to `draw_io_widgets`, `io_press`, `io_tooltip`, `io_menu_button` and called by
+  all three screens; `MachineItems`/`MachineEnergy` (the per-face wrappers) and
+  `machine_item_handler`/`machine_energy_handler` take a `MachineKind`, and
+  `lib.rs`'s `register_io_capabilities` registers them for the smelter and the
+  generator too (the generator's energy side gates external takes - its buffer
+  is output-only); `/enderio info` prints `IO:` and `IO overlay:` for the
+  smelter and the Stirling as it does for the mill.
+- `src/lib.rs`: the smelter's and the generator's `ITEMS`/`ENERGY`
+  `before_game` handlers through `register_io_capabilities`.
+- Content: `data/enderio/horizon/menu/alloy_smelter.json` `data_slots` 5 -> 8
+  and `stirling_generator.json` 4 -> 7 (the SAG's menu unchanged).
+- `tools/e2e.sh`: legs AU (the smelter) and AV (the Stirling), and the PASS
+  recap.
+- `README.md` (synced to the author repo's main, which the package packs),
+  `CONTENT.md`, `horizon-mod.toml` + `Cargo.toml` (0.2.38).
+
+### Recorded deviations
+
+- The overlay is a **2D strip** of six face cells, not upstream's 3D block
+  preview with raycast face selection (the pin's screen API draws rectangles and
+  text only) - the deviation the SAG mill recorded at 0.2.37.
+- The strips sit where no menu slot is (the pin routes a press over a slot to
+  the slot, never to `screen_click`): the smelter's at y 105, the Stirling's at
+  (30, 63) beside its capacitor slot, not upstream's inventory-covering boxes.
+- The IO modes are keyed by **world** faces, not machine-local sides rotated by
+  the block's facing (upstream's `translateIOSide`).
+- A cell press cycles with a left press forward and a right press back;
+  upstream's overlay cycles on **right** click only.
+- The overlay's open flag is saved in the block entity and synced through a
+  data slot; upstream keeps it client-side in the widget.
+- `PUSH`/`PULL` gate external access only; the machine's own forced push/pull
+  is not ported (the Stirling's own output push is its tick, not the IO).
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.37 section: **178 passed** at `7ec3f5b`. RED
+first, with the new API stubbed (`io_button_at`/`io_cell_at` `todo!()`,
+`MachineKind::slot_inserts/extracts` `todo!()`, the IO menu fields written as
+zero by the alloy/Stirling write functions), hosted (run **50734164214**,
+`fmt` EXIT:0, `unit.log` `EXIT:101`): **177 passed; 5 failed** -
+`the_alloy_menu_data_carries_the_io_config_and_the_overlay_flag`,
+`the_io_widgets_are_upstreams_on_every_machine_screen`,
+`the_machine_slot_policy_is_each_machines_upstream_layout`,
+`the_stirling_menu_data_carries_the_io_config_and_the_overlay_flag` and the
+pre-existing `the_alloy_menu_declares_the_mode_and_redstone_data_slots` (it
+still asserted the old 5-slot count against the new constant; the content and
+the test were updated in the green step).
+
+Kept attempts before the green (all mirrored): red **50726877738** (fmt: eight
+diffs, applied verbatim), red **50730006559** (compile: two old-signature test
+calls and a borrow of `event.entity` inside the Stirling write), green
+**50740764791** (fmt: three diffs), green **50742829248** (unit: 182 passed, 1
+failed - the geometry test's right-edge assertion, wrong for the Stirling's
+contiguous cells; fixed to `assert_ne!`), green **50749439326** (ladder green,
+package deployed; e2e failed at AV - the Stirling rig stood at x 92, past the
+arena floor's x <= 88, so the player fell and the menu closed; the rig moved to
+(46,8)).
+
+Green: run **50759483388** `conclusion=success` - **183 passed**, 0 failed,
+0 warnings.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: the accepted run is the push-triggered twin (no
+dispatch). The routing probe for the record answered `ROUTE_BACKEND=github`,
+`ROUTE_KIND=full`, `ROUTE_RUNNER_LABEL=ubuntu-24.04` - GitHub primary in the
+five-pipeline order (Cloudflare is platform-ineligible for slice kinds, Sengi
+was credits-exhausted, Groundbox quota-exhausted and the CircleCI token
+invalid at that moment). Test branch `test/github-actions-enderio` on
+`AdLf0208/ender_io` @ `e8e9580aa8a0ccf1735b71b9578f1455edb4c6f9` carried the
+exact slice bytes; run **50759483388** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **183 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **289,668 B**, version inside `0.2.38`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `e874002f223aa21d2e0e77741df0df87c6ec3ae8a1d564484535c978ffe2d1ad` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 31 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50759483388, legs AU and AV)
+
+```
+== AU: the alloy smelter's IO overlay cycles a face and gates its automation ==
+  panel origin: 125,16
+  overlay at open: closed
+  after the IO button: open
+  overlay panel pixels: before count=0, after count=846
+  overlay frame pixels: before count=0, after count=3087
+  IO at open: none
+  after one press on south: south=push
+  push face energy: 0 FE accepted
+  push face: coal in the smelter 0, in the hopper 1
+  after two presses on south: south=pull
+  south cell pull colour: count=189
+  pull face: coal in the smelter 1
+  pull face energy: 1000 FE accepted
+== AV: the Stirling generator's IO overlay gates its fuel intake ==
+  panel origin: 125,37
+  overlay at open: closed
+  after the IO button: open
+  IO at open: none
+  after one press on north: north=push
+  push face: bank 0 FE, hopper coal 1
+  after two presses on north: north=pull
+  pull face: bank 640 FE
+```
+
+Every reading is parsed: the overlay flag and IO line are `/enderio info` chat
+replies, the panel and frame counts are pixel scans of the strip's box (the cell
+colour too), the coal counts are `ctl container`, the energy replies are the
+energy command's, and the bank is `/enderio energy`. The strip's panel and
+frame are absent before the press (0, 0) and drawn after (846, 3,087); the
+smelter's south face cycled `none` -> `push` -> `pull`; under `push` the
+hopper's coal was refused (smelter 0, hopper 1) and the energy push took 0 FE,
+and under `pull` the coal entered (smelter 1) and exactly 1,000 FE were
+accepted. The generator's overlay opened the same way; under `push` the hopper
+kept its coal and the bank stayed 0, and under `pull` the coal burnt into the
+bank beside it (640 FE). Each phase would fail if the face modes were ignored
+or the overlay did not draw.
+
+Visual: screenshots read-open 5 frame(s), sha256 c722c4a2cda7b3ab1e12aa43979477fce4124bb66fcaa219fa5edcdccc619549 f931918d7db1ab83ac5b85f98ecbc85fbc4ba6b9788d4070088a08b0fb8ed43f 4cfa2aa8e73bdc0d72c808edf28263bd2624d1517e51ac7c9884c0363c371e7e 7104d0955c917294680470dab982c25bbe8854fbe2c8e493db57bd01ec2f632e 237b64242c501e4ce0618861ede43e3d5baba56536f2a9ba750c2c1ba6d2f4b3, verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 at the routing probe; run 50759483388 is the push-triggered twin, no dispatch line); single backend: no other backend tried
+
+The five frames read open (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50759483388/`, verdicts in
+`visual-verdict.txt`, every frame's hash in `shots-manifest.txt`, PNGs deleted):
+`alloy-au-before.png` - the smelter screen, IO button drawn, no strip, chat
+`IO: none` / `IO overlay: closed`; `alloy-au-open.png` - the strip of six cells
+drawn over the band above the inventory with the `IO config` tooltip;
+`alloy-au-pull.png` - the south cell `S` in the pull colour with tooltip
+`IO south: pull`, chat `IO: south=pull`, a coal in the input; `stirling-al.png` -
+the Stirling screen with the new IO button below the picker, `Burn: 273/480`,
+`IO overlay: closed`; `sag-at-open.png` - the SAG screen's strip unchanged
+after sharing the widget. No AV frame exists (AV asserts parsed lines and the
+bank only), so no visual claim is made for the Stirling overlay beyond the
+button frame.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **IO overlay on the smelter screen** (button (154, 25), strip (7, 105)) | **tested** | AU: closed -> open by the button press, panel 0 -> 846 px, frame 0 -> 3,087 px |
+| **IO overlay on the Stirling screen** (button (154, 24), strip (30, 63)) | **tested** | AV: opened by the button press, north cycled to pull, `/enderio info` agreeing |
+| **per-face IO mode cycle** on both | **tested** | AU: south none -> push -> pull; AV: north none -> push -> pull |
+| **face-gated item handler** (smelter, Stirling) | **tested** | AU: hopper coal refused under push, taken under pull; AV: the same on the generator's fuel face (the burnt coal shows as bank FE) |
+| **face-gated energy handler** (smelter) | **tested** | AU: 0 FE accepted under push, 1,000 under pull |
+| **the saved IO config** and its menu data | **tested** | support `the_io_config_round_trips_through_the_machine_compound`, `the_alloy_menu_declares_the_mode_and_redstone_data_slots`, `the_stirling_menu_declares_the_io_data_slots`; unit `the_alloy_menu_data_carries_the_io_config_and_the_overlay_flag`, `the_stirling_menu_data_carries_the_io_config_and_the_overlay_flag` |
+| **the shared widget geometry** on all three screens | **tested** | unit `the_io_widgets_are_upstreams_on_every_machine_screen` (button boxes, cells inside their strip, no cell over a machine slot) |
+| **the slot policy per machine** | **tested** | unit `the_machine_slot_policy_is_each_machines_upstream_layout` |
+| upstream's 3D preview and raycast face selection | **not ported** | deviation above (2D strip; the pin draws no 3D preview) |
+| the machine's own forced push/pull (`distributeResources`) | **not ported** | deviation above; external access is gated |
+
+### Upstream defect check
+
+No upstream defect found in this family: `IOMode`'s flags are internally
+consistent with the wrappers that read them, the button positions are the
+screens' own layout, and the overlay covers the machine's configuration. The
+2D strip and the world-faced keys are deviations forced by the pin's surface,
+not defect fixes.
+
+### Changelog (0.2.38)
+
+> **0.2.38 - the IO config overlay on the alloy smelter and Stirling generator.**
+> Both screens now carry the SAG mill's IO widget (0.2.37): the (154, 25) /
+> (154, 24) button opens a strip with one cell per face, each press cycling that
+> face's `IOMode` (`none`, `push`, `pull`, `both`, `disable`), saved in the
+> machine and printed by `/enderio info` (`IO:` and `IO overlay:`). The
+> smelter's and the generator's item and energy handlers obey it - a `pull`
+> face takes a hopper's coal and FE, a `push` face refuses both. Proven in
+> game: the smelter's strip drew 846 panel / 3,087 frame pixels after the
+> button press, south cycled none -> push -> pull, the hopper's coal and 1,000
+> FE were refused under push and taken under pull; the generator's overlay
+> opened and its fuel face took the hopper's coal under pull only, the burnt
+> coal showing as bank FE. Package: **289,668 B**, sha256
+> `e874002f223aa21d2e0e77741df0df87c6ec3ae8a1d564484535c978ffe2d1ad`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **alloy smelter's activity indicator** - upstream `AlloySmelterScreen.init`'s
+`ActivityWidget(leftPos + 153, topPos + 89, menu::getMachineStates, true)`, the
+same 16 x 16 widget the SAG mill's 0.2.36 slice ported (the state set, priorities,
+colours and tooltip already live in `runtime.rs`), now drawn on the smelter's
+screen from its own menu data slot. Why it fits the tier: a widget plus one data
+slot on an existing screen over reads the smelter already has (`powered`,
+redstone control, waiting craft, buffer) - no new capability. In-game
+assertion: push a beetroot/clay/egg set and 64,000 FE into the smelter, open its
+screen and assert the indicator's ACTIVE colour is drawn while it crafts (the
+frame read-open, pixel-scanned in its 16 x 16 box at (153, 89)) and the IDLE
+colour 100 ticks after the craft with the inputs gone, the differential being
+the two frames' colour counts, with an inverted SELFTEST.
+
+## The alloy smelter's activity indicator (0.2.39, 2026-12-21)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+alloy smelter screen's activity indicator: upstream `AlloySmelterScreen.init`'s
+`new ActivityWidget(leftPos + 153, topPos + 89, menu::getMachineStates, true)`,
+16 x 16, drawn from the smelter's own machine state set carried in its own menu
+data slot. Package **0.2.39** (was 0.2.38).
+
+Merge state measured at gate (2026-12-21): registry `main` (GitHub mirror)
+entry head **0.2.32**, and PR **#3371** (`Update enderio 0.2.37`, branch
+`submit/enderio-0.2.33`) is **open**, carrying 0.2.33 through 0.2.37 - so
+**0.2.39 is unused** on main and in the open PR (0.2.38 is delivered but not
+carried by the PR). No PR action in this slice; the orchestrator publishes.
+
+Gate commands (both exit 0, before any edit):
+
+| Command | Line |
+|---|---|
+| `python3 var/autopilot/licence-gate.py enderio` | `enderio: Unlicense  status=ported -> dispatchable` |
+| `python3 var/autopilot/dispatch-gate.py enderio` | `enderio: registry -> OURS on main (status=ported): publish an Update, never an Add` |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| The smelter screen adds `ActivityWidget(leftPos + 153, topPos + 89, menu::getMachineStates, true)`, 16 x 16 | `client/content/machines/gui/screen/AlloySmelterScreen.java` (`init`) |
+| The widget draws the state with the **highest priority number**, falls back to `MachineState.IDLE` when the set is empty, and blits a per-type sprite | `client/content/machines/gui/widget/ActivityWidget.java` (`renderWidget`); the SAG mill's 0.2.36 section |
+| The menu syncs the block entity's state set through its own data slot (`statesSyncSlot = addSyncSlot(MachineStatesSyncSlot.readOnly(blockEntity::getMachineStates))`) | `foundation/menu/MachineMenu.java:43,80` |
+| The set is the same `MachineBlockEntity` maintenance the SAG mill reads: ACTIVE from `isActive()`, REDSTONE from `!redstoneControl.isActive(signal)`, NO_POWER at an empty buffer, and the crafting task's EMPTY_INPUT / FULL_OUTPUT | `foundation/block/entity/MachineBlockEntity.java:132-140,478`; `PoweredMachineBlockEntity.java:128`; `foundation/task/CraftingMachineTask.java:72-77,151-166` |
+| The jar carries `AlloySmelterScreen`, `ActivityWidget`, `MachineMenu`, `MachineState` and `MachineStatesSyncSlot` | `unzip -l enderio-8.2.12-beta.jar` |
+
+The port already computes every input those states derive from in its smelter
+tick (the matched recipe, the buffer, the redstone control, the output fit),
+so the widget is a draw, a tooltip and one more menu data slot.
+
+### The change
+
+- `src/runtime.rs`: `ALLOY_DATA_STATES` (8) and `ALLOY_DATA_SLOTS` 9;
+  `AlloyMenuData` carries `states` and `alloy_write_data` writes it;
+  `ALLOY_ACTIVITY_WIDGET` is `[153, 89, 16, 16]` with compile-time panel
+  bounds and `alloy_activity_at`. `sag_states` is renamed `machine_states`:
+  the rule is upstream's shared `MachineBlockEntity::getMachineStates`, now
+  read by both machines (the SAG mill's behaviour is unchanged).
+- `src/support.rs`: the SAG screen's activity drawing is extracted to
+  `draw_activity_widget` (a framed colour square plus the type's initial at
+  the widget box) and called by both screens; the smelter's screen tooltips
+  every state it reports; `alloy_smelter_tick` builds its candidate recipes
+  once (keeping upstream's lookup order: alloy files then folded vanilla
+  smelting, both filtered by the mode), picks the first fitting one and
+  writes the mask on both branches - with a task from the matched recipe,
+  the post-spend buffer, the redstone control and the input match; without
+  one from the matched-input state (a matching input whose output has no
+  room is FULL_OUTPUT), the saved buffer and the control.
+- Content: `data/enderio/horizon/menu/alloy_smelter.json` `data_slots` 8 -> 9.
+- `tools/e2e.sh`: leg AW, the `open_machine` title parameter, the leg index,
+  the SELFTEST chain comment and the PASS recap.
+- `README.md`, `CONTENT.md`, `RECEIPT.md`, `horizon-mod.toml` + `Cargo.toml`
+  (0.2.39), this section.
+
+### Recorded deviations
+
+- The icon is a framed colour square with the type's initial, not upstream's
+  per-type sprite - the SAG mill's 0.2.36 deviation.
+- The tooltip lines are upstream's en_us English text; the port carries no
+  lang key for them.
+- `NO_CAPACITOR` is **not ported**: the port's capacitor is optional, so an
+  empty capacitor slot is not an error here (the SAG mill's deviation).
+- Upstream refreshes ACTIVE every 5 ticks through a block update; the port
+  writes the whole set into the menu data every tick it changes.
+- The set is derived from the tick's own reads, not from a push/pop state
+  registry; the observable mask is the same.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.38 section: **183 passed** at `7ec3f5b`. RED
+first, with the new API stubbed (`ALLOY_ACTIVITY_WIDGET` at a placeholder box,
+the state slot written as 0), hosted: run **50777897530** -
+`fmt` `EXIT:0`, `unit.log` `EXIT:101`: **182 passed; 3 failed** - exactly
+`the_alloy_activity_indicator_reads_its_own_menu_slot`,
+`the_alloy_activity_widget_sits_where_upstream_puts_it` and the pre-existing
+`the_alloy_menu_declares_the_mode_and_redstone_data_slots` (it still asserted
+the old 8-slot count against the new constant; the content and the test were
+updated in the green step). The e2e job was skipped by the `needs: ladder`
+gate.
+
+Kept attempts before the green (all mirrored): red **50770669421** (`fmt`
+`EXIT:1`, three diffs applied verbatim), green **50780418269** (unit **185
+passed**, then `clippy` `EXIT:101` - two `needless_borrow`s at
+`support.rs:3185,3188` on the now-borrowed matched recipe; fixed).
+
+Green: run **50786461824** `conclusion=success` - **185 passed**, 0 failed,
+0 warnings.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: the accepted run is the push-triggered twin (no
+dispatch). The routing probe for the record answered `ROUTE_BACKEND=github`,
+`ROUTE_KIND=full`, `ROUTE_RUNNER_LABEL=ubuntu-24.04`, `GH_ACTIVE_JOBS=15`,
+`GH_CONCURRENT_LIMIT=20` - GitHub primary in the five-pipeline order
+(Cloudflare is platform-ineligible for slice kinds, Sengi credits-exhausted,
+Groundbox quota-exhausted and the CircleCI token invalid at that moment).
+Test branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`95eab5a1da2e873cdac46def9c239fd134cb2b8b` carried the exact slice bytes; run
+**50786461824** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **185 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-7ec3f5b-480692c88619 built and selected`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **290,861 B**, version inside `0.2.39`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `bbad3b37c87ba919684784a25025cdad329e5c7ac1f8861d5f3c0f2488582c9c` (both builds and the deployed file) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 33 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+
+### In game at this pin (run 50786461824, leg AW)
+
+```
+== AW: the alloy smelter's activity indicator shows the active state while crafting and idle after ==
+  panel origin: 125,16
+  alloy active screenshot: .../e2e-shots/alloy-aw-active.png
+  active indicator: count=1602
+  after the craft: red dye 12, inputs left beetroot 0 clay 0 egg 0
+  alloy idle screenshot: .../e2e-shots/alloy-aw-idle.png
+  idle indicator: active count=0, idle count=1665
+```
+
+The active frame is the same 16 x 16 box upstream puts the widget in
+(153, 89) on the 176 x 208 panel, scanned pixel by pixel: 1,602 pixels of the
+ACTIVE green while the smelter crafts the red-dye alloy recipe (beetroot 1,
+clay 3, egg 6) with 64,000 FE pushed. The idle frame is the differential: 100
+ticks after the craft, with the three inputs consumed and 12 red dye in the
+output, the ACTIVE colour is gone (0) and 1,665 pixels of the IDLE grey are
+drawn. Both counts would fail if the widget were dropped (0 active while
+crafting) or drew the wrong state (the active colour after the craft).
+`SELFTEST=1` inverts AN's earlier assertion first, so the inverted run exits
+before AW; AW carries its own inversion for a run starting later in the file.
+
+Visual: screenshots read-open 2 frame(s), sha256 c2db67c706d13fb13e76f6be260d655e19aa73b26e8af7e01df16149eb108cc4 162e2684d4373b971b757e5dc35a55863bcbcece254ce9a8574152aa825c25b1, verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 at the routing probe; run 50786461824 is the push-triggered twin, no dispatch line); single backend: no other backend tried
+
+The two frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50786461824/`, verdicts in
+`visual-verdict.txt`, every frame's hash in `shots-manifest.txt`, PNGs
+deleted): `alloy-aw-active.png` - the smelter screen with beetroot/clay/egg
+fed, the energy bar full and the activity indicator at (153, 89) green `A`;
+`alloy-aw-idle.png` - the same screen after the craft, inputs empty, 12 red
+dye in the output and the indicator grey `I` (the picker and mode widget above
+it still green `A`).
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **activity indicator on the smelter screen** (upstream `ActivityWidget` at (153, 89), 16 x 16) | **tested** | unit `the_alloy_activity_widget_sits_where_upstream_puts_it`; AW: active `count=1602`, idle `active count=0, idle count=1665`, both frames read open |
+| **the state set** (ACTIVE, EMPTY_INPUT, NO_POWER, FULL_OUTPUT, REDSTONE), shared with the SAG mill | **tested** | unit `machine_states_keep_upstreams_types_and_priorities`, `the_sag_state_set_is_upstreams`; AW proves ACTIVE and EMPTY_INPUT in game |
+| **the state data slot** | **tested** | unit `the_alloy_activity_indicator_reads_its_own_menu_slot`; support `the_alloy_menu_declares_the_mode_and_redstone_data_slots` |
+| per-type sprite icons | **not ported** | deviation above (drawn primitives) |
+| `NO_CAPACITOR` state | **not ported** | deviation above (the port's capacitor is optional) |
+
+### Upstream defect check
+
+No upstream defect found in this family: the widget draws the maximum of the
+same priorities the enum declares, the tooltip filter is the same, and the
+states come from the same `isActive`/`matches`/`placeOutputs` predicates the
+port already mirrors.
+
+### Changelog (0.2.39)
+
+> **0.2.39 - the alloy smelter's activity indicator.** The smelter screen now
+> carries the SAG mill's 16 x 16 activity indicator at (153, 89): it draws the
+> machine's highest-priority state - active, idle, error (no power or output
+> full) or redstone-disabled - and tooltips every state it reports, fed from
+> the smelter's own menu data slot (the ninth). Proven in game: while the
+> red-dye alloy recipe crafted from 64,000 FE the indicator's box scanned
+> 1,602 ACTIVE pixels; 100 ticks after the craft, inputs consumed, it scanned
+> 0 ACTIVE and 1,665 IDLE. Package: **290,861 B**, sha256
+> `bbad3b37c87ba919684784a25025cdad329e5c7ac1f8861d5f3c0f2488582c9c`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **Stirling generator's activity indicator** - upstream
+`StirlingGeneratorScreen.init`'s
+`new ActivityWidget(leftPos + imageWidth - 6 - 16, topPos + 16 * 4, menu::getMachineStates)`,
+16 x 16 at (154, 64) with the old icon set (`useNewIcons` false), the same
+widget 0.2.39 shared, drawn on the generator's screen from its own menu data
+slot. Why it fits the tier: a widget plus one data slot over reads the
+generator already has (burn time, bank, redstone control) - no new capability.
+In-game assertion: a coal in the generator and its screen open, assert the
+indicator's ACTIVE colour is drawn while it burns (frame read-open,
+pixel-scanned in its 16 x 16 box at (154, 64)) and the IDLE colour after the
+480-tick burn, the differential being the two frames' colour counts, with an
+inverted SELFTEST.
+
+## The Stirling generator's activity indicator (0.2.40, 2026-12-21)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+generator screen's activity indicator: upstream `StirlingGeneratorScreen.init`'s
+`new ActivityWidget(leftPos + imageWidth - 6 - 16, topPos + 16 * 4,
+menu::getMachineStates)`, 16 x 16 at (154, 64), the three-argument constructor
+(the old icon set, `useNewIcons` false), drawn from the generator's own machine
+state set carried in its own menu data slot. Package **0.2.40** (was 0.2.39).
+
+Merge state measured at gate (2026-12-21): registry `main` (GitHub mirror)
+entry head **0.2.32**, and PR **#3371** (`Update enderio 0.2.38`, branch
+`submit/enderio-0.2.33`) is **open**, carrying 0.2.33 through 0.2.38; the
+port's delivered 0.2.39 is queued by the orchestrator for the same PR - so
+**0.2.40 is unused** on main and in the open PR. No PR action in this slice;
+the orchestrator publishes.
+
+Gate commands (both exit 0, before any edit):
+
+| Command | Line |
+|---|---|
+| `python3 var/autopilot/licence-gate.py enderio` | `enderio: Unlicense  status=ported -> dispatchable` |
+| `python3 var/autopilot/dispatch-gate.py enderio` | `enderio: registry -> OURS on main (status=ported): publish an Update, never an Add` |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+`Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cac`, the clone at
+`../_shared/upstream/enderio`, read in place):
+
+| Fact | Citation |
+|---|---|
+| The generator screen adds `ActivityWidget(leftPos + imageWidth - 6 - 16, topPos + 16 * 4, menu::getMachineStates)`, 16 x 16 | `client/content/machines/gui/screen/StirlingGeneratorScreen.java` (`init`) |
+| The three-argument constructor delegates with `useNewIcons` false; the widget draws the state with the **highest priority number**, falls back to `MachineState.IDLE` when the set is empty, and its tooltip lists every state except ACTIVE when more than one is set | `client/content/machines/gui/widget/ActivityWidget.java` |
+| `MachineStateType`: ACTIVE(0), IDLE(1), ERROR(2), DISABLED(3), each with that priority | `foundation/state/MachineStateType.java` |
+| The menu syncs the block entity's state set through its own data slot (`statesSyncSlot`) | `foundation/menu/MachineMenu.java:43,80` |
+| ACTIVE is refreshed every 5 ticks from `isActive()` = `canAct() && isGenerating()` (`burnTime > 0`) | `foundation/block/entity/MachineBlockEntity.java:132-140`; `StirlingGeneratorBlockEntity.isActive/isGenerating` |
+| EMPTY_INPUT follows the fuel slot; `setChanged` clears it again while the generator is active | `StirlingGeneratorBlockEntity.java:177,199` |
+| FULL_POWER is set when the buffer is full **and** a capacitor is installed | `StirlingGeneratorBlockEntity.java:187` |
+| NO_POWER is never reported: the Stirling overrides `updatePowerState` to a no-op | `StirlingGeneratorBlockEntity.java:242`; `PoweredMachineBlockEntity.java:128` |
+| REDSTONE from `checkIsRedstoneBlocked` (`!redstoneControl.isActive(signal)`) | `PoweredMachineBlockEntity.java:478` |
+
+The port already computes every input those states derive from in its
+generator tick (burn ticks, the buffer, the redstone control, the fuel slot),
+so the widget is a draw, a tooltip and one more menu data slot.
+
+### The change
+
+- `src/runtime.rs`: `MachineState::FullPower` (upstream `MachineState.FULL_POWER`,
+  ERROR type, bit 32, tooltip "The energy storage is full"); `stirling_states`
+  (ACTIVE while generating under the control, EMPTY_INPUT while the fuel slot is
+  empty and it is not active, FULL_POWER while the buffer is full with a
+  capacitor installed, REDSTONE while the control blocks action - and never
+  NO_POWER, as upstream's override means); `STIRLING_ACTIVITY_WIDGET`
+  `[154, 64, 16, 16]` with compile-time panel bounds and `stirling_activity_at`;
+  `STIRLING_DATA_STATES` (7) and `STIRLING_DATA_SLOTS` (8); `StirlingMenuData`
+  carries `states` and `stirling_write_data` writes it.
+- `src/support.rs`: the Stirling screen draws the indicator with the SAG mill's
+  shared `draw_activity_widget` and tooltips every reported state with
+  `activity_tooltip`; `stirling_generator_tick` computes the mask from its own
+  reads (burn ticks after the tick, the control, the fuel slot after any
+  consume, the buffer after the push, the capacitor-scaled capacity, whether a
+  capacitor is installed).
+- Content: `data/enderio/horizon/menu/stirling_generator.json` `data_slots`
+  7 -> 8.
+- `tools/e2e.sh`: leg AX, the leg-index comment, the SELFTEST chain comment and
+  the PASS recap.
+- `README.md`, `CONTENT.md`, `RECEIPT.md`, `horizon-mod.toml` + `Cargo.toml`
+  (0.2.40), this section.
+
+### Recorded deviations
+
+- The icon is a framed colour square with the type's initial, not upstream's
+  per-type sprite - the SAG mill's 0.2.36 deviation.
+- `NO_CAPACITOR` is **not ported**: the port's capacitor is optional, so an
+  empty capacitor slot is not an error here (the SAG mill's deviation).
+- The set is derived from the tick's own reads, not upstream's push/pop state
+  registry; the observable mask is the same (the SAG mill's deviation).
+- Upstream refreshes ACTIVE every 5 ticks; the port writes the whole set into
+  the menu data every tick it changes.
+
+### Red -> green (TDD, hosted)
+
+Baseline quoted from the 0.2.39 section: **185 passed** at `7ec3f5b`. RED
+first, with the widget box at a placeholder and `stirling_states` returning 0,
+hosted (push-triggered run **50797368320** @ `7e39a56`, `unit.log` EXIT:101):
+`fmt` `EXIT:0`, **185 passed; 3 failed** - exactly
+`the_stirling_activity_indicator_reads_its_own_menu_slot`,
+`the_stirling_activity_widget_sits_where_upstream_puts_it` and
+`the_stirling_state_set_is_upstreams` (`../_shared/evidence/github-actions-probes/enderio/run-50797368320/unit.log`).
+The e2e job was skipped by the `needs: ladder` gate. No other test failed and
+the tree compiled clean (no errors, only the intended assertions).
+
+Green: run **50809902452** `conclusion=success` - **188 passed**, 0 failed,
+0 warnings.
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+`ROUTE_DECISION` absent: the accepted run is the push-triggered twin (no
+dispatch), as at 0.2.39. The routing probe for the record answered
+`ROUTE_BACKEND=github`, `ROUTE_KIND=full`,
+`ROUTE_RUNNER_LABEL=ubuntu-24.04`; its rationale was the GH queue state
+(circuit open on a stalled queued run; Cloudflare platform-ineligible for
+slice kinds, Sengi credits-exhausted, Groundbox quota-exhausted, CircleCI token
+invalid). The RED run waited ~40 minutes in that queue. Test branch
+`test/github-actions-enderio` on `AdLf0208/ender_io` @
+`cd14223120bf90f16813cc8ce8c53428f84da479` carried the exact slice bytes; run
+**50809902452** `conclusion=success`.
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **188 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 35 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **292,904 B**, version inside `0.2.40`, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| package sha256 | `0e5e38a1ee5877bd32e2e5ae11f5f02e5389466e01011878039dc5ca8915ff8f` (both builds and the deployed file) |
+
+### In game at this pin (run 50809902452, leg AX)
+
+```
+== AX: the Stirling generator's activity indicator shows the active state while burning and idle after ==
+  panel origin: 125,37
+  Stirling active screenshot: .../e2e-shots/stirling-ax-active.png
+  active indicator: count=1602
+  after the burn: coal left 0, state enderio:stirling_generator[facing=north,powered=false]
+  idle indicator: active count=0, idle count=1665
+```
+
+The active frame is the same 16 x 16 box upstream puts the widget in, (154, 64)
+on the 176 x 166 panel, scanned pixel by pixel: 1,602 pixels of the ACTIVE
+green while the coal burnt. The idle frame is the differential: after the
+480-tick burn, the fuel consumed and `powered=false`, the ACTIVE colour is gone
+(0) and 1,665 pixels of the IDLE grey are drawn. Both counts would fail if the
+widget were dropped (0 active while burning) or drew the wrong state (the
+active colour after the burn). `SELFTEST=1` inverts AN's earlier assertion
+first (AN runs first among the modded legs), so the inverted run exits there
+with `EXIT:1`; AX carries its own inversion for a run starting later in the
+file.
+
+Visual: screenshots read-open 2 frame(s), sha256 608bfc47a200f0321c27f4875c136e0023cc7082dbd7e82faa47939c22e961aa 99b6a89a5bb6410fd5360948a00ec00e68fb7fbae1890678daae1faec90f0747, verdict recorded, PNGs deleted
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04 at the routing probe; run 50809902452 is the push-triggered twin, no dispatch line); single backend: no other backend tried
+
+The two frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50809902452/`, verdicts in
+`visual-verdict.txt`, every frame's hash in `shots-manifest.txt`, PNGs
+deleted): `stirling-ax-active.png` - the generator screen with the coal in the
+fuel slot, the partial orange burn widget and the activity indicator at
+(154, 64) green `A` below the IO button (the picker above it also green `A`);
+`stirling-ax-idle.png` - the same screen after the burn, fuel slot empty, burn
+widget dark, the energy bar carrying the 19,200 FE made, and the indicator grey
+`I` while the picker stays green `A`.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **activity indicator on the generator screen** (upstream `ActivityWidget` at (154, 64), 16 x 16, old icon set) | **tested** | unit `the_stirling_activity_widget_sits_where_upstream_puts_it`; AX: active `count=1602`, idle `active count=0, idle count=1665`, both frames read open |
+| **the state set** (ACTIVE, EMPTY_INPUT, FULL_POWER, REDSTONE; never NO_POWER) | **tested** | unit `the_stirling_state_set_is_upstreams`; AX proves ACTIVE and EMPTY_INPUT in game |
+| **the state data slot** | **tested** | unit `the_stirling_activity_indicator_reads_its_own_menu_slot`; support `the_stirling_menu_declares_every_data_slot` |
+| FULL_POWER in game | **unit only** | needs a full buffer with a capacitor installed; AX runs no capacitor |
+| NO_POWER | **not upstream** | the Stirling's `updatePowerState` is a no-op; nothing to port |
+| `NO_CAPACITOR` state | **not ported** | deviation above (the port's capacitor is optional) |
+| per-type sprite icons | **not ported** | deviation above (drawn primitives) |
+
+### Upstream defect check
+
+No upstream defect found in this family: the widget draws the maximum of the
+same priorities the enum declares, the tooltip filter is the same, and the
+states come from the same `isActive`/fuel/power predicates the port already
+mirrors.
+
+### Changelog (0.2.40)
+
+> **0.2.40 - the Stirling generator's activity indicator.** The generator
+> screen now carries the SAG mill's 16 x 16 activity indicator at (154, 64),
+> the box upstream's `StirlingGeneratorScreen` puts it in: it draws the
+> machine's highest-priority state - active while burning, idle, error (energy
+> full) or redstone-disabled - and tooltips every state it reports, fed from
+> the generator's own menu data slot (the eighth). Proven in game: while its
+> coal burnt the indicator's box scanned 1,602 ACTIVE pixels; after the
+> 480-tick burn, fuel consumed and `powered=false`, it scanned 0 ACTIVE and
+> 1,665 IDLE. Package: **292,904 B**, sha256
+> `0e5e38a1ee5877bd32e2e5ae11f5f02e5389466e01011878039dc5ca8915ff8f`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## The Stirling generator's FULL_POWER state in game (0.2.40, evidence-only, 2026-12-21)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The 0.2.40
+coverage table left two Stirling rows open - "FULL_POWER in game" (`unit only`)
+and "`NO_CAPACITOR` state" (`not ported`). This slice closes the first in game
+and keeps the second as the recorded deviation, now with an in-game
+differential: the same full buffer draws **no** ERROR fill once the capacitor
+is gone. (Upstream would also report `NO_CAPACITOR`, an ERROR, without a
+capacitor - `MachineState.java:31` - but this port's capacitor is optional by
+its recorded deviation, and the brief's own control asserts no ERROR fill.)
+
+**No product bytes changed**: no `src/`, `assets/`, `data/` or manifest edit -
+FULL_POWER already ships in 0.2.40 - so the delivered version stays **0.2.40**
+and the package is the same **292,904 B**
+`0e5e38a1ee5877bd32e2e5ae11f5f02e5389466e01011878039dc5ca8915ff8f`. The
+slice's product is harness leg AY in `tools/e2e.sh` (not packed) plus this
+evidence.
+
+Gate measured 2026-12-21 (all before any edit):
+
+| Command | Line |
+|---|---|
+| `python3 var/autopilot/licence-gate.py enderio` | `enderio: Unlicense  status=ported -> dispatchable` |
+| `python3 var/autopilot/dispatch-gate.py enderio` | `enderio: registry -> OURS on main (status=ported): publish an Update, never an Add` |
+| `python3 ports/tools/precheck-mod.py enderio` | exit 0; `jar licence: CC0 (rank 0) from enderio-8.2.12-beta.jar` |
+
+Registry state at the gate: `origin/main` entry head **0.2.32**, open PR
+**#3371** (`Update enderio 0.2.39`, branch `submit/enderio-0.2.33`) carrying
+0.2.33 through 0.2.39, with the delivered 0.2.40 queued for the same PR by the
+orchestrator. 0.2.40 is used; this slice changes no product bytes, so no new
+version is needed. No PR action in this slice; the orchestrator publishes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream does (already cited in 0.2.40, re-read for this leg)
+
+| Fact | Citation |
+|---|---|
+| FULL_POWER is `energyStored >= maxEnergyStored && isCapacitorInstalled()` | `StirlingGeneratorBlockEntity.java:187` (energy storage `onContentsChanged`; also `loadAdditional`/`setLevel`) |
+| `NO_CAPACITOR` is `supportsCapacitor() && !isCapacitorInstalled()`, an ERROR-type state ("Install a capacitor to be able to use this machine") | `PoweredMachineBlockEntity.java:239`; `MachineState.java:31` |
+| The Stirling declares `CapacitorSupport.REQUIRED` | `StirlingGeneratorBlockEntity.java` constructor |
+| The activity widget draws the highest-priority state (ERROR outranks ACTIVE) | `ActivityWidget.java`; `MachineStateType.java` |
+
+### The leg (AY, `tools/e2e.sh`)
+
+A fresh generator at (58,8), nothing beside it; a basic capacitor clicked into
+menu slot 301 (level 1: capacity 64,000, efficiency 80 + 20 = 100 %, 40 FE/t)
+and 8 coal put in the fuel slot. From empty the buffer needs 64,000 / 40 =
+1,600 burn ticks, so the third coal is still burning when it reads full. The
+leg polls one `/enderio info` readout (marker-bounded: `Energy` and `Burn` from
+the same reply) until `Energy: 64000/64000 FE` **and** burn ticks > 0, shoots
+the frame, scans the 16 x 16 box at (154, 64) for the ERROR fill (255, 85, 85)
+and the ACTIVE green (85, 255, 85), then clicks the capacitor back out to an
+empty player slot, re-reads the same full buffer and scans for ERROR again.
+A SELFTEST inversion fails on a non-zero ERROR read when `SELFTEST=1`.
+
+### Hosted run (Tier G, `gh-slice.sh`)
+
+Branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`1225cf7f53cb9ba17adc8b439a230ee0af581772` (the exact slice bytes), run
+**50822849563** `conclusion=success`, push-triggered (no dispatch, so no
+`ROUTE_DECISION` line), runner `ubuntu-24.04`. Logs mirrored to
+`../_shared/evidence/github-actions-probes/enderio/run-50822849563/`.
+
+| Step | Result |
+|---|---|
+| fmt / unit / clippy | `EXIT:0` x3 - **188 passed**, 0 failed, 0 warnings (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| e2e default (control + every leg + F same run) | `PASS: ...` + `EXIT:0` (`e2e-human.log`; 37 frames, `SHOT_GATE=PASS`) |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) - AN's inversion fires first; AY's own inversion is the later safety net |
+| package x2 (hosted workflow) | `BUILD_CMP=identical`, **292,904 B**, `0e5e38a1...ff8f` both builds (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) |
+| deployed package | `PACKAGE_DEPLOYED path=ports/enderio/enderio.hmod size=292904 sha256=0e5e38a1...ff8f` (`package-deployed.txt`) |
+
+### In game (run 50822849563, leg AY)
+
+```
+== AY: the Stirling generator's full buffer draws FULL_POWER only with a capacitor ==
+  panel origin: 125,37
+  capacitor slot 301: enderio:basic_capacitor 1
+  full buffer: energy 64000/64000, burn 200
+  full-buffer indicator: error count=1710, active count=0
+  capacitor slot after the click out: empty
+  control buffer: energy 64000/64000
+  control indicator: error count=0
+```
+
+The full buffer with the capacitor scanned **1,710** ERROR pixels and 0 ACTIVE
+ones while 200 burn ticks remained - ERROR outranks ACTIVE, and both counts
+would fail if the widget were dropped or drew the wrong state. After the
+capacitor was clicked out, the same `64000/64000 FE` buffer scanned **0** ERROR
+pixels, and the frame read-open shows the green ACTIVE `A` instead (the coal
+still burnt), so the zero is not a blank widget. The energy came from burning
+coal in the leg itself (the `/enderio info` readout is the leg's own).
+
+Visual: screenshots read-open 2 frame(s), sha256 97e7281211f4e1eb60384f50383fd56982242bd34f1f19cd7987182739476381 2f49fafef6ca4804122c6c86ded526d9854610d720eabba6bd7984e29738201d, verdict recorded, PNGs deleted
+CI: backend=github (push-triggered run 50822849563 on AdLf0208/ender_io, runner ubuntu-24.04; no dispatch, so no ROUTE_DECISION line); single backend: no other backend tried
+
+The two frames (the run's `e2e-shots` artifact, mirrored to
+`../_shared/evidence/enderio/shots-50822849563/`, verdicts in
+`visual-verdict.txt`, every frame's hash in `shots-manifest.txt`, PNGs
+deleted): `stirling-ay-full.png` - the generator screen with the basic
+capacitor in its slot, coal in the fuel slot, the full red energy bar and the
+chat lines `Energy: 64000/64000 FE`, `Generating: 40 FE/t`,
+`Efficiency: 100%`, `Burn: 200/600 ticks`; the indicator at (154, 64) is the
+red ERROR `!` while the picker above it stays green `A`.
+`stirling-ay-control.png` - the same screen after the capacitor was clicked
+out: the same `64000/64000 FE`, `Efficiency: 80%`, `Burn: 178/600 ticks` and
+the indicator now the green ACTIVE `A`, no ERROR.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| **FULL_POWER in game** (ERROR fill at (154, 64) while the buffer is full with a capacitor and a coal burning) | **tested** | AY: `error count=1710, active count=0`; frame read-open |
+| FULL_POWER differential (the same full buffer, no capacitor -> no ERROR fill) | **tested** | AY control: `error count=0` with `64000/64000`; frame read-open (ACTIVE drawn) |
+| **the state set** (ACTIVE, EMPTY_INPUT, FULL_POWER, REDSTONE; never NO_POWER) | **tested** | unit `the_stirling_state_set_is_upstreams`; AX (ACTIVE, EMPTY_INPUT) and AY (FULL_POWER) in game |
+| **the state data slot** | **tested** | unit `the_stirling_activity_indicator_reads_its_own_menu_slot`; support `the_stirling_menu_declares_every_data_slot` |
+| NO_POWER | **not upstream** | the Stirling's `updatePowerState` is a no-op; nothing to port |
+| `NO_CAPACITOR` state | **not ported** | recorded deviation: the port's capacitor is optional, so no capacitor is not an error; AY's control is its in-game differential (upstream would draw an ERROR there) |
+| per-type sprite icons | **not ported** | deviation (drawn primitives) |
+
+### Upstream defect check
+
+None found in this family: the FULL_POWER predicate and the capacitor gate are
+what the port mirrors, and the in-game read matches them.
+
+### Changelog
+
+None: no product bytes changed (the delivered 0.2.40 package stands). The
+harness leg AY is the slice's change; `hmod-package-50822849563` rebuilt
+byte-identical.
+
+## The soul binder and the soul vial (0.2.41, 2026-12-22)
+
+Pin **`7ec3f5b46c2cd06bff377e8080bffef3e7edff19`** + mixins
+**`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`** (unchanged; no recut). The
+fourth machine: `enderio:soul_binder` - a 5-slot container (soul storage,
+ingredient, two outputs, capacitor), a 128,000 FE input-only buffer, the
+`enderio:soul_binding` recipe type over carried data - and the
+`enderio:soul_vial` item, which stores one mob as an `enderio:soul` stack
+component (capture on a mob right click, release on a block, tooltips).
+Package **0.2.41** (was 0.2.40).
+
+Merge state measured at the gate (2026-12-22): registry `main` (GitHub
+mirror) entry head **0.2.32**; PR **#3371** (`Update enderio 0.2.40`, branch
+`submit/enderio-0.2.33`) is **open**, carrying 0.2.33 through 0.2.40 - so
+**0.2.41 is unused** on main and in the open PR. `licence-gate.py enderio` and
+`dispatch-gate.py enderio` exit 0 (`Unlicense status=ported`; `OURS on main`),
+and `precheck-mod.py enderio` exits 3 by design for an already-ported
+continuation. Gate log: `../_shared/evidence/enderio/soulbinder-0.2.41/gate.log`.
+
+**Respawn state, handled deliberately:** the session that wrote most of this
+slice died on a provider limit with `horizon-mod.toml`/`Cargo.toml`, README
+and CONTENT already reading 0.2.41 while `notes.md` still ended at 0.2.40 and
+the delivered `.hmod` was the 0.2.40 package. The resumed session kept
+**0.2.41** (measured unused above), fixed the six compile errors the last
+pre-respawn hosted run (50849827793: binder slot import, `SOUL_VIAL` import
+route, NBT `Float` bits, `host.living(...).max_health`, `JavaString` from
+`&str`, one arm type) and finished red -> green.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+### What upstream actually does (read, not guessed)
+
+Repository `Team-EnderIO/EnderIO` at tag `v8.2.12-beta` (`9d35cace…`, read in
+place at `../_shared/upstream/enderio`), plus the exact ATM10 jar for the
+inventory (no decompilation).
+
+| Fact | Citation |
+|---|---|
+| The binder layout: `INPUT_SOUL`, `INPUT_OTHER`, a two-slot `OUTPUT`, capacitor | `SoulBinderBlockEntity.java:66-68,133-144` |
+| Capacity 128,000 uI, usage 60 uI/t | `EnergyConfig.java` (`soulBinder` push) |
+| A craft spends the recipe's total FE and returns the output plus `EIOItems.SOUL_VIAL.getDefaultInstance()`, shrinking the soul and the ingredient by one | `SoulBindingRecipe.java:46-72`; `SoulBinderBlockEntity.java:253-258` |
+| `matches`: a soul-storage item whose soul is present, the ingredient, then `entity_type` / `mob_category` / `soul_data` selectors and the XP level | `SoulBindingRecipe.java:81-125` |
+| The XP tank is the recipe's third input (a fluid); the port records it as a gap | `SoulBindingRecipe.java:109,125,138` |
+| The vial stores the entity type, the entity's tag and (separately) its max health | `SoulVialItem.java`; `Soul` codec |
+| `ShapedEntityStorageRecipe` is a crafting-table wrapper that binds a soul into a crafting result - a different family from the binder's | `foundation/soul/ShapedEntityStorageRecipe.java` |
+
+### The change
+
+- `src/runtime.rs`: `MachineKind::SoulBinder` (5 slots; soul+ingredient insert,
+  the two outputs extract; the energy key and 128,000 capacity); the binder
+  constants (`BINDER_SLOTS`, slot indices, `SOUL_BINDER_CAPACITY`,
+  `SOUL_BINDER_USAGE`, `BINDER_MENU`, data-slot indices); `StoredSoul`;
+  `SoulBindingRecipe` and `soul_binding_matches` (selectors judged only where
+  the surface exists - a `mob_category` or `soul_data` recipe never matches
+  rather than guessing); `binder_output_fits`; `BinderMenuData`,
+  `binder_write_data`, `binder_progress_fraction`; the 176 x 166 screen layout
+  (`BINDER_SCREEN_SLOTS`, arrow, energy bar) with compile-time bounds.
+- `src/support.rs`: the `enderio:soul` component (`SoulTag`) declared before
+  content; `SoulVialCatch` / `SoulVialRelease` / `SoulVialTooltip` item parts;
+  `soul_binder_container`/`_battery`/`_facing`/`_click`/`_part`/`_screen`; the
+  recipe JSON reader and `soul_binder_tick` (first matching recipe in file
+  order, FE progress saved per recipe id, consumes the vial + ingredient and
+  produces the bound item + an empty vial when the recipe's FE is paid).
+- `src/lib.rs`: the binder block entity, container, energy capability, parts,
+  recipe type + raw serializer; the vial's three item parts; the soul
+  component in `component_types`.
+- Content: `enderio:soul_binder` (block/menu/loot/model/blockstate/lang),
+  `enderio:soul_vial` (item/model/upstream texture/lang), and one
+  soul-binding recipe (provenance below).
+- `tools/e2e.sh`: leg AZ (captured silverfish soul + cobblestone -> infested
+  cobblestone for exactly 10,000 FE, empty vial returned, no-energy control),
+  the binder screenshot; leg F's survival break made diagnostic and retried
+  once; `binder_energy` reads only the held/capacity readout line.
+
+### Carried recipe provenance (recorded)
+
+The installed jar ships **no** `soul_binding` recipe files (1,245 recipe
+entries, none of that type), although upstream's generated resources at the
+same tag carry 22 under `data/enderio/recipe/soulbinding/`. The port carries
+one of them, `infested_cobblestone` (semantically byte-identical to
+`enderio/src/generated/resources/data/enderio/recipe/soulbinding/infested_cobblestone.json`),
+to exercise the family; the other 21 are a gap. This is upstream's own data,
+not an invented recipe - but it is not from the jar, so it is named here.
+
+### Red -> green (TDD, hosted)
+
+RED first, with `soul_binding_matches` stubbed `todo!()`: run **50922746934**
+@ `e8a75dd`, `fmt` `EXIT:0`, `unit.log` **EXIT:101** - **193 passed; 3
+failed**, exactly the three new recipe tests
+(`a_soul_recipe_without_a_selector_takes_any_soul`,
+`the_mob_category_and_soul_data_forms_are_not_guessed`,
+`the_soul_binding_recipe_matches_its_entity_type_and_input`), each panicking
+`not yet implemented` at `src/runtime.rs:4256`; the e2e job was skipped by the
+`needs: ladder` gate (`../_shared/evidence/github-actions-probes/enderio/run-50922746934/unit.log`).
+Green: run **50944361928**, **196 passed**, 0 failed, 0 warnings.
+
+Three green attempts preceded it, each a harness defect with the package
+unchanged (309,708 B, `96842b24…`, both builds in every run): **50923598575**
+failed in AZ because `binder_energy` leaked `ctl wait`'s JSON reply;
+**50928189747** failed at `the binder holds '63760' FE after the push` (the
+inputs were clicked in before the buffer read, so four ticks - 240 FE - were
+already spent); **50937088750** died at leg F's `ctl break` (the reply was
+captured and lost under `set -e`; F now prints it and retries once).
+
+### Ladder (pin `7ec3f5b`, hosted via `gh-slice.sh`)
+
+Test branch `test/github-actions-enderio` on `AdLf0208/ender_io` @
+`822b19c830a17308568d7a25bc235f13b6c3fe60` carried the exact slice bytes; run
+**50944361928** `conclusion=success`, push-triggered (no dispatch, so no
+`ROUTE_DECISION` line; the routing probe read GH core 96% - GitHub primary).
+
+| Step | Result |
+|---|---|
+| fmt / test / clippy | `EXIT:0` x3 - **196 passed**, 0 failed, **0 warnings** (`fmt.log`, `unit.log`, `clippy.log`) |
+| native-build | `EXIT:0` (`native-build.log`) |
+| e2e default (control + every leg + F + AZ in one run) | `PASS: …` + `EXIT:0` (`e2e-human.log`; 38 frames, the workflow's screenshot gate: "38 PNG frame(s) captured in the default e2e leg") |
+| SELFTEST inverted | `FAIL: SELFTEST: the Stirling generator read powered=true while burning, so the check is alive (selftest, must fail)` + `EXIT:1` (`e2e-selftest.log`) |
+| package x2 | `BUILD_CMP=identical`, **309,708 B**, 258 entries, `96842b24…` both builds, no `Cargo.lock` packed (`package-manifest.txt`) |
+| check / fits | `CHECK_EXIT=0` / `FITS_EXIT=0` (`7ec3f5b  made for`) (`package-check.log`, `package-fits.log`) |
+| deployed package | `PACKAGE_DEPLOYED path=ports/enderio/enderio.hmod size=309708 sha256=96842b24…` (`package-deployed.txt`) |
+
+### In game at this pin (run 50944361928, leg AZ)
+
+```
+== AZ: the soul binder binds a captured soul with cobblestone from FE ==
+  captured silverfish 2320: 0 left
+  bound: infested cobblestone 1; energy 64000 -> 54000; soul slot 0, cobblestone left 0, empty vial in output 1
+  soul binder screenshot: .../e2e-shots/soulbinder-az.png
+  captured silverfish 2348: 0 left
+  no-energy control after 100 ticks: soul vial 1, cobblestone 1, infested cobblestone 0
+```
+
+AZ is the fail-capable core: a real mob right click fills the vial (the
+silverfish leaves the level), the vial and the cobblestone are clicked into
+their menu slots, and after 64,000 FE are pushed the craft appears with the
+buffer read exactly 64,000 -> 54,000 (the recipe's 10,000), the soul slot
+empty, the cobblestone consumed and one empty vial in the second output.
+The control binder holds the same two inputs and makes nothing over 100
+ticks. Every value is a parsed `ctl` read. `SELFTEST=1` exits at AN's earlier
+inversion (the first modded leg) before reaching AZ, so AZ's own inversion is
+the later safety net, not the one the inverted run proves - stated, not
+claimed.
+
+Visual: screenshots read-open 1 frame(s), sha256 0f3acc447ac6b54634319ac5d6ead40ee2583d4dbbb61a43ea59fd3b2eff7a95, verdict recorded, PNGs deleted
+CI: backend=github (push-triggered run 50944361928 on AdLf0208/ender_io, runner ubuntu-24.04; routing probe read GH core 96%, no dispatch, so no ROUTE_DECISION line); single backend: no other backend tried
+
+The AZ frame (all 38 frames' hashes in
+`../_shared/evidence/enderio/shots-50944361928/shots-manifest.txt`, the verdict
+in `visual-verdict.txt` beside it, PNGs deleted) shows the Soul Binder GUI:
+both inputs empty, the arrow dark, infested cobblestone in output 0, one empty
+soul vial in output 1, and the chat line `Energy at 20,100,8: 54000…` -
+agreeing with the parsed assertions.
+
+### Coverage at this pin
+
+| Family | State | Where it is proved |
+|---|---|---|
+| soul binder block, 5-slot menu, screen, 128,000 FE input buffer | **tested** | AZ craft + menu reads + frame; unit `the_soul_binder_menu_declares_every_data_slot`, layout/menu-data tests |
+| `SoulBindingRecipe` matching (`entity_type`, no selector) and FE cost | **tested** | unit recipe tests; AZ 64,000 -> 54,000 |
+| `mob_category` / `soul_data` selectors | **blocked(no category table / soul data reload listener)** | unit `the_mob_category_and_soul_data_forms_are_not_guessed` |
+| recipe `experience` (XP tank) | **not ported** | recorded gap; the carried recipe needs 0 XP |
+| soul vial capture (mob -> component) | **tested** | AZ: silverfish captured, 0 left, vial consumed by the binder |
+| soul vial release (summon) | **unit only, not in game** | implemented; not exercised in AZ - next slice |
+| `ShapedEntityStorageRecipe` (crafting-table soul binding) | **not ported** | foundation/soul family, named in the brief; next slice |
+| the other 21 soulbinding recipes | **not ported** | only infested_cobblestone carried |
+| soul vial stack size 1 | **deviation** | upstream's item default; a filled vial never stacks because of its component |
+| stirling / alloy / SAG / conduit families | **tested** | A-AY re-ran green in the same run (unchanged) |
+
+### Changelog (0.2.41)
+
+> **0.2.41 - the soul binder and the soul vial.** The fourth machine,
+> `enderio:soul_binder`: a 5-slot menu (soul storage, ingredient, two
+> outputs, capacitor), a 128,000 FE input-only buffer and the
+> `enderio:soul_binding` recipe type - the stored soul's entity must match the
+> recipe's `entity_type` (or the recipe names none) and the ingredient its
+> input, 60 FE/t until the recipe's FE is paid - with the bound item and an
+> empty soul vial as results. The `enderio:soul_vial` stores one mob as an
+> `enderio:soul` component: right-click a mob to capture it, a block to
+> release it, with tooltips. Proven in game (leg AZ): a captured silverfish
+> soul plus cobblestone bound infested cobblestone for exactly 10,000 FE
+> (64,000 -> 54,000), the vial and cobblestone consumed and an empty vial
+> returned, while a no-energy binder kept both inputs. Recorded gaps: the XP
+> tank, `mob_category`/`soul_data` selectors, the shaped entity-storage
+> crafting recipes, the other soulbinding data files, and the vial release not
+> yet exercised in game. Package: 258 entries, **309,708 B**, sha256
+> `96842b24ce9da3b2195d9234fa43c0c1ddeccb23aee02649372e2483dbb12608`;
+> `check` exit 0, `fits 7ec3f5b` made for.
+
+## Next slice
+
+The **shaped entity-storage recipes** - `ShapedEntityStorageRecipe`
+(`foundation/soul/ShapedEntityStorageRecipe.java`, a `WrappedShapedRecipe`
+whose `assemble` binds the soul from the soul-storage ingredient into the
+result and whose `matches` requires that storage). Why it fits the tier: a
+crafting recipe wrapper over the soul component this slice registered, no new
+capability. In-game assertion: craft a soul-storage item with a shaped recipe
+in a real crafting table with a filled `enderio:soul_vial` in the grid and
+assert the result carries the vial's `enderio:soul` component (the same
+entity_type the vial held), while the same recipe without the vial matches
+nothing; inverted SELFTEST.

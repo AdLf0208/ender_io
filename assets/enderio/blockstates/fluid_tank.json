@@ -1,0 +1,5 @@
+{
+  "variants": {
+    "": { "model": "enderio:block/fluid_tank" }
+  }
+}

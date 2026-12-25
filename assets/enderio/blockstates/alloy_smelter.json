@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "enderio:block/alloy_smelter" },
+    "facing=south": { "model": "enderio:block/alloy_smelter", "y": 180 },
+    "facing=east": { "model": "enderio:block/alloy_smelter", "y": 90 },
+    "facing=west": { "model": "enderio:block/alloy_smelter", "y": 270 }
+  }
+}

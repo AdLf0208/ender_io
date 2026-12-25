@@ -1,21 +1,17 @@
-# Package receipt - enderio 0.2.19
+# Package receipt — enderio 0.2.42
 
 | field | value |
 |---|---|
-| version | `0.2.19` |
+| version | `0.2.42` |
 | file | `enderio.hmod` |
-| bytes | 143,641 |
-| sha256 | `3ef7e86d3ec5d2f4cd72ce26e1186bcff4d7a5881e29e66e6c3accef04e9a533` |
-| source | this tag - the tree here is the source that produced the archive |
+| bytes | 310,762 |
+| sha256 | `447264208c0b7ceb302593f345d5bc78861c082201293a064bfc4cd9174c00b9` |
+| source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
-| horizon | `7ec3f5b46c2cd06bff377e8080bffef3e7edff19` |
-| horizon-mixins | `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` |
+| horizon | `ee172b7b26ebc080a62d0914363e5e3c4de68c84` |
+| horizon-mixins | `4b21053b491513f3991272cca1898e39889de06c` |
 
 ## Verification of these exact bytes
 
-The hosted workflow built the package twice (`BUILD_CMP=identical`, both
-builds sha256 `3ef7e86d…`); `cargo horizon-mod check enderio.hmod` exits 0
-with this digest; `cargo horizon-mod fits enderio.hmod --build 7ec3f5b`
-prints `7ec3f5b  made for`. The hosted slice run that proved the same source
-in game is recorded in `notes.md` (run 50213919271: ladder 98 passed, e2e
-PASS + `EXIT:0`, inverted SELFTEST `EXIT:1` naming the bundle assertion).
+See `notes.md` and `VALIDATION.md` at this tag for the full ladder; the digest above is the
+release asset's.

@@ -14,7 +14,14 @@
     "north": { "type": "boolean" },
     "south": { "type": "boolean" },
     "west": { "type": "boolean" },
-    "east": { "type": "boolean" }
+    "east": { "type": "boolean" },
+    "facade_down": { "type": "boolean" },
+    "facade_up": { "type": "boolean" },
+    "facade_north": { "type": "boolean" },
+    "facade_south": { "type": "boolean" },
+    "facade_west": { "type": "boolean" },
+    "facade_east": { "type": "boolean" },
+    "waterlogged": { "type": "boolean" }
   },
   "shapes": {
     "default": [[0.40625, 0.40625, 0.40625, 0.59375, 0.59375, 0.59375]]

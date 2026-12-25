@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "C": "enderio:double_layer_capacitor",
+    "G": "minecraft:glowstone",
+    "I": "#c:ingots/vibrant_alloy"
+  },
+  "pattern": [
+    " I ",
+    "CGC",
+    " I "
+  ],
+  "result": {
+    "count": 1,
+    "id": "enderio:octadic_capacitor"
+  }
+}
