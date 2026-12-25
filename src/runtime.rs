@@ -4379,6 +4379,159 @@ pub fn binder_screen_layout() -> Vec<Option<[f32; 2]>> {
     BINDER_SCREEN_SLOTS.iter().map(|&at| Some(at)).collect()
 }
 
+// ---------------------------------------------------------------------------
+// The shaped entity-storage crafting recipes: the fifth recipe family
+// ---------------------------------------------------------------------------
+
+/// The `enderio:shaped_entity_storage` crafting serializer's kind name
+/// (upstream `EIORecipes.SHAPED_ENTITY_STORAGE`, a `WrappedShapedRecipe`
+/// serializer over vanilla's shaped recipe codec). The registry owns the
+/// namespace, so the kind's id is `<mod>:shaped_entity_storage`.
+pub const SHAPED_ENTITY_STORAGE_KIND: &str = "shaped_entity_storage";
+
+/// The broken spawner item: upstream `EIOItems.BROKEN_SPAWNER`, the soul
+/// binder's crafted soul storage (a writable soul-bindable item).
+pub const BROKEN_SPAWNER: &str = "enderio:broken_spawner";
+
+/// The powered spawner block item: upstream `EIOBlocks.POWERED_SPAWNER_ITEM`,
+/// the shaped entity-storage recipe's result (a writable soul-bindable item).
+pub const POWERED_SPAWNER: &str = "enderio:powered_spawner";
+
+/// The ingredient one symbol of a shaped entity-storage recipe names in its
+/// `key`: an exact item id or an item tag (without its `#`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShapedIngredient {
+    /// An exact item id (`{"item": "enderio:broken_spawner"}`).
+    Item(String),
+    /// An item tag, without its leading `#` (`{"tag": "c:ingots/soularium"}`).
+    Tag(String),
+}
+
+/// One decoded `enderio:shaped_entity_storage` crafting recipe: upstream
+/// `ShapedEntityStorageRecipe` wraps a vanilla shaped recipe and only matches
+/// while a soul storage holding a soul sits in the grid, binding that soul
+/// onto the crafted result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShapedEntityStorageRecipe {
+    /// The shaped pattern's rows, top to bottom; spaces are empty cells. The
+    /// rows are already shrunk as vanilla's `ShapedRecipePattern.shrink` does.
+    pub pattern: Vec<String>,
+    /// The pattern's symbols and the ingredient each names.
+    pub key: Vec<(char, ShapedIngredient)>,
+    /// The result item id.
+    pub result: String,
+    /// The result stack count (1..=99).
+    pub result_count: u32,
+}
+
+impl ShapedEntityStorageRecipe {
+    /// Validate and keep one decoded recipe: one to three rows of equal width
+    /// (at most three columns), every non-space symbol named in `key`, a
+    /// non-empty pattern, and a result count of 1 through 99.
+    pub fn new(
+        pattern: Vec<String>,
+        key: Vec<(char, ShapedIngredient)>,
+        result: &str,
+        result_count: u32,
+    ) -> Result<ShapedEntityStorageRecipe, String> {
+        todo!("shaped entity-storage recipe validation")
+    }
+
+    /// The ingredient `symbol` names, if the key carries it.
+    pub fn ingredient(&self, symbol: char) -> Option<&ShapedIngredient> {
+        todo!("shaped entity-storage key lookup")
+    }
+
+    /// The pattern's width in cells (0 for a pattern with no rows).
+    pub fn width(&self) -> usize {
+        todo!("shaped entity-storage pattern width")
+    }
+
+    /// The pattern's height in rows.
+    pub fn height(&self) -> usize {
+        todo!("shaped entity-storage pattern height")
+    }
+}
+
+/// Apply vanilla's `ShapedRecipePattern.shrink` to raw pattern rows: validate
+/// one to three rows of equal width (at most three columns), then drop empty
+/// border rows and columns. An all-space pattern shrinks to no rows.
+pub fn shrink_shaped_pattern(rows: &[String]) -> Result<Vec<String>, String> {
+    todo!("shaped pattern shrink")
+}
+
+/// Whether `ingredient` accepts the item `id`; `in_tag` answers
+/// `(item_id, tag_id)` membership for the current item tags.
+fn shaped_ingredient_matches(
+    ingredient: &ShapedIngredient,
+    id: &str,
+    in_tag: &dyn Fn(&str, &str) -> bool,
+) -> bool {
+    match ingredient {
+        ShapedIngredient::Item(want) => id == want,
+        ShapedIngredient::Tag(tag) => in_tag(id, tag),
+    }
+}
+
+/// Whether the wrapped shaped recipe matches the grid snapshot: `cells` is
+/// row-major `grid_width x grid_height` item ids, and the pattern may sit at
+/// any offset of a grid at least as large (cells outside the pattern must be
+/// empty; spaces inside it must be empty). A pattern with no rows matches
+/// nothing.
+pub fn shaped_pattern_matches(
+    recipe: &ShapedEntityStorageRecipe,
+    grid_width: usize,
+    grid_height: usize,
+    cells: &[Option<String>],
+    in_tag: &dyn Fn(&str, &str) -> bool,
+) -> bool {
+    todo!("shaped pattern match")
+}
+
+/// Whether `item` is a soul storage upstream registers `SOUL_BINDABLE_ITEM`
+/// for among the carried items: the soul vial (read-only) and the two
+/// writable bindable items (the broken spawner and the powered spawner).
+pub fn soul_storage_item(item: &str) -> bool {
+    todo!("soul storage item")
+}
+
+/// Whether upstream's `ShapedEntityStorageRecipe.assemble` can bind a soul
+/// onto `item` (`SoulBoundUtils.tryBindSoul` asks `canBind`): the carried
+/// writable bindable items. The soul vial is read-only, so a vial result is
+/// never bound; any other item is not bindable at all.
+pub fn soul_bindable_target(item: &str) -> bool {
+    todo!("soul bindable target")
+}
+
+/// Whether the grid holds a soul storage whose soul has an entity (upstream
+/// `ShapedEntityStorageRecipe.getItemStoringEntity`): the index of the first
+/// such cell, searched row-major. `cell_has_soul` tells whether a cell holds
+/// a soul storage carrying a soul (the glue reads the `enderio:soul`
+/// component).
+pub fn shaped_entity_storage_source(
+    grid_width: usize,
+    grid_height: usize,
+    cells: &[Option<String>],
+    cell_has_soul: &dyn Fn(usize) -> bool,
+) -> Option<usize> {
+    todo!("shaped entity-storage soul source")
+}
+
+/// Whether the shaped entity-storage recipe matches the grid snapshot:
+/// upstream `ShapedEntityStorageRecipe.matches` requires a soul storage with
+/// a soul in the grid and the wrapped shaped recipe matching. Returns the
+/// index of that soul storage (the soul `assemble` binds onto the result).
+pub fn shaped_entity_storage_matches(
+    recipe: &ShapedEntityStorageRecipe,
+    grid_width: usize,
+    grid_height: usize,
+    cells: &[Option<String>],
+    in_tag: &dyn Fn(&str, &str) -> bool,
+    cell_has_soul: &dyn Fn(usize) -> bool,
+) -> Option<usize> {
+    todo!("shaped entity-storage match")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8344,5 +8497,175 @@ mod tests {
         // The arrow's fraction reads the first two.
         assert_eq!(binder_progress_fraction(500, 10_000), 0.05);
         assert_eq!(binder_progress_fraction(0, 0), 0.0);
+    }
+
+    /// The carried `enderio:shaped_entity_storage` recipe's pattern and key
+    /// (`data/enderio/recipe/powered_spawner.json`, upstream's only one).
+    fn powered_spawner_recipe() -> ShapedEntityStorageRecipe {
+        ShapedEntityStorageRecipe::new(
+            vec!["IBI".into(), "ICI".into(), "VZV".into()],
+            vec![
+                ('I', ShapedIngredient::Tag("c:ingots/soularium".into())),
+                ('B', ShapedIngredient::Item("enderio:broken_spawner".into())),
+                ('C', ShapedIngredient::Item("enderio:ensouled_chassis".into())),
+                ('V', ShapedIngredient::Tag("c:gems/vibrant_crystal".into())),
+                ('Z', ShapedIngredient::Item("enderio:z_logic_controller".into())),
+            ],
+            "enderio:powered_spawner",
+            1,
+        )
+        .expect("the jar pattern is valid")
+    }
+
+    fn the_powered_spawner_grid() -> Vec<Option<String>> {
+        let cell = |id: &str| Some(id.to_owned());
+        vec![
+            cell("enderio:soularium_ingot"),
+            cell("enderio:broken_spawner"),
+            cell("enderio:soularium_ingot"),
+            cell("enderio:soularium_ingot"),
+            cell("enderio:ensouled_chassis"),
+            cell("enderio:soularium_ingot"),
+            cell("enderio:vibrant_crystal"),
+            cell("enderio:z_logic_controller"),
+            cell("enderio:vibrant_crystal"),
+        ]
+    }
+
+    fn carried_tags(item: &str, tag: &str) -> bool {
+        (item == "enderio:soularium_ingot" && tag == "c:ingots/soularium")
+            || (item == "enderio:vibrant_crystal" && tag == "c:gems/vibrant_crystal")
+    }
+
+    #[test]
+    fn the_shaped_entity_storage_recipe_matches_the_jars_powered_spawner_shape() {
+        let recipe = powered_spawner_recipe();
+        assert_eq!(recipe.width(), 3);
+        assert_eq!(recipe.height(), 3);
+        let cells = the_powered_spawner_grid();
+        assert!(shaped_pattern_matches(&recipe, 3, 3, &cells, &carried_tags));
+        // The wrong item at B (the broken spawner slot).
+        let mut wrong = cells.clone();
+        wrong[1] = Some("enderio:ensouled_chassis".into());
+        assert!(!shaped_pattern_matches(&recipe, 3, 3, &wrong, &carried_tags));
+        // A missing ingredient.
+        let mut missing = cells.clone();
+        missing[4] = None;
+        assert!(!shaped_pattern_matches(&recipe, 3, 3, &missing, &carried_tags));
+        // An item that is not in its tag.
+        let mut off_tag = cells.clone();
+        off_tag[0] = Some("enderio:dark_steel_ingot".into());
+        assert!(!shaped_pattern_matches(&recipe, 3, 3, &off_tag, &carried_tags));
+        // A different grid shape cannot carry a 3x3 pattern.
+        assert!(!shaped_pattern_matches(&recipe, 2, 2, &cells[..4], &carried_tags));
+    }
+
+    #[test]
+    fn the_shaped_entity_storage_recipe_requires_a_soul_storage_with_a_soul() {
+        // Upstream's own test recipe: soul vial + sand -> broken spawner.
+        let recipe = ShapedEntityStorageRecipe::new(
+            vec!["AP".into()],
+            vec![
+                ('A', ShapedIngredient::Item("enderio:soul_vial".into())),
+                ('P', ShapedIngredient::Item("minecraft:sand".into())),
+            ],
+            "enderio:broken_spawner",
+            1,
+        )
+        .expect("the unit-test shape");
+        let mut cells: Vec<Option<String>> = vec![None; 9];
+        cells[0] = Some("enderio:soul_vial".into());
+        cells[1] = Some("minecraft:sand".into());
+        // A filled soul vial in the grid: the source cell is the vial's.
+        let filled = |index: usize| index == 0;
+        assert_eq!(
+            shaped_entity_storage_matches(&recipe, 3, 3, &cells, &|_, _| false, &filled),
+            Some(0)
+        );
+        // The same grid with an empty vial: no soul storage with a soul, so
+        // the recipe matches nothing (the counterfactual).
+        assert_eq!(
+            shaped_entity_storage_matches(&recipe, 3, 3, &cells, &|_, _| false, &|_| false),
+            None
+        );
+        // A soul-bearing item that is not a soul storage does not count.
+        let mut button = cells.clone();
+        button[0] = Some("minecraft:oak_button".into());
+        assert_eq!(
+            shaped_entity_storage_matches(&recipe, 3, 3, &button, &|_, _| false, &|_| true),
+            None
+        );
+        // A wrong ingredient fails even with a filled vial.
+        let mut wrong = cells.clone();
+        wrong[1] = Some("minecraft:dirt".into());
+        assert_eq!(
+            shaped_entity_storage_matches(&recipe, 3, 3, &wrong, &|_, _| false, &filled),
+            None
+        );
+    }
+
+    #[test]
+    fn the_shaped_entity_storage_binds_only_writable_soul_targets() {
+        assert!(soul_storage_item("enderio:soul_vial"));
+        assert!(soul_storage_item("enderio:broken_spawner"));
+        assert!(soul_storage_item("enderio:powered_spawner"));
+        assert!(!soul_storage_item("minecraft:oak_button"));
+        // Upstream's read-only vial never receives the soul; the writable
+        // bindable items do; anything else cannot bind at all.
+        assert!(!soul_bindable_target("enderio:soul_vial"));
+        assert!(soul_bindable_target("enderio:broken_spawner"));
+        assert!(soul_bindable_target("enderio:powered_spawner"));
+        assert!(!soul_bindable_target("minecraft:oak_button"));
+    }
+
+    #[test]
+    fn the_shaped_pattern_shrinks_vanillas_border_rows_and_columns() {
+        let rows = |list: &[&str]| list.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            shrink_shaped_pattern(&rows(&[" A ", " B "])).unwrap(),
+            ["A", "B"]
+        );
+        assert_eq!(
+            shrink_shaped_pattern(&rows(&["  ", " A ", "  "])).unwrap(),
+            ["A"]
+        );
+        assert_eq!(
+            shrink_shaped_pattern(&rows(&["AB ", "CD "])).unwrap(),
+            ["AB", "CD"]
+        );
+        // An all-space pattern shrinks to no rows and matches nothing.
+        assert_eq!(
+            shrink_shaped_pattern(&rows(&["   "])).unwrap(),
+            Vec::<String>::new()
+        );
+        // Vanilla's refusals.
+        assert!(shrink_shaped_pattern(&rows(&["A", "A", "A", "A"])).is_err());
+        assert!(shrink_shaped_pattern(&rows(&["ABCD"])).is_err());
+        assert!(shrink_shaped_pattern(&rows(&["AB", "A"])).is_err());
+    }
+
+    #[test]
+    fn the_shaped_entity_storage_recipe_refuses_a_bad_shape_or_count() {
+        let key = vec![('A', ShapedIngredient::Item("minecraft:sand".into()))];
+        assert!(
+            ShapedEntityStorageRecipe::new(vec!["A".into()], key.clone(), "x:y", 1).is_ok()
+        );
+        // A symbol no key names.
+        assert!(
+            ShapedEntityStorageRecipe::new(vec!["B".into()], key.clone(), "x:y", 1).is_err()
+        );
+        // An empty pattern.
+        assert!(ShapedEntityStorageRecipe::new(Vec::new(), key.clone(), "x:y", 1).is_err());
+        // A count outside 1..=99.
+        assert!(
+            ShapedEntityStorageRecipe::new(vec!["A".into()], key.clone(), "x:y", 0).is_err()
+        );
+        assert!(
+            ShapedEntityStorageRecipe::new(vec!["A".into()], key.clone(), "x:y", 100).is_err()
+        );
+        // A ragged pattern.
+        assert!(
+            ShapedEntityStorageRecipe::new(vec!["A".into(), "AA".into()], key, "x:y", 1).is_err()
+        );
     }
 }

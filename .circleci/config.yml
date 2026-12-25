@@ -30,7 +30,7 @@
 # the documented fallback if a plan refuses machine-large (xlarge was
 # plan-refused there too); large.gen2 = 36/min variant was proven by the
 # moredragoneggs e2e config. Pin-built launcher fallback is NOT ported to
-# CircleCI (released 0.2.110 direct only, proven at 7ec3f5b; placement
+# CircleCI (released 0.2.123 direct only, proven at ee172b7; placement
 # assessed in the cost report s4 if a future pin refuses calls).
 # Artifacts: logs (text) always; e2e-shots and ports/_shared/evidence (harness
 # PNG screenshots, not Mojang files) stored separately for local read-open via
@@ -238,8 +238,8 @@ jobs:
               echo "export SDK_SUMS_SHA=$sums"
               echo "export RUN_SELFTEST=true"
               echo "export BUILD_PACKAGE_IF_MISSING=false"
-              echo "export LAUNCHER_VERSION=0.2.110"
-              echo "export LAUNCHER_TARBALL_SHA=1d5b42bde5f8bf3618e179ef718f50a1eeea61144519d13cf8ce0e063750d0ab"
+              echo "export LAUNCHER_VERSION=0.2.123"
+              echo "export LAUNCHER_TARBALL_SHA=abbc53360ae94e3e9613c42af239c6dc657cf36d911cc475313a5f3e1f10f1e5"
               echo "export LAUNCHER=$PWD/.launcher-bin/horizon-launcher"
               echo "export HORIZON_SDK_BASE=https://dl.playhorizon.dev"
             } > .e2e-env
@@ -251,7 +251,7 @@ jobs:
             - enderio-launcher-{{ checksum "horizon-mod.toml" }}-v1
             - enderio-launcher-
       - run:
-          name: Fetch released launcher 0.2.110 (sha256-verified, cache-aware)
+          name: Fetch released launcher 0.2.123 (sha256-verified, cache-aware)
           command: |
             set -eu
             set -a; . ./.e2e-env; set +a
@@ -337,7 +337,7 @@ jobs:
             print('minimal minecraft folder ready:', MC)
             PYEOF
       - run:
-          name: launcher prepare 26.3 resources + assert marker
+          name: launcher prepare 26.4.1 resources + assert marker
           command: |
             set -eu
             set -a; . ./.e2e-env; set +a
@@ -354,8 +354,10 @@ jobs:
             tail -n 20 logs/prepare.log
             echo "EXIT:$code" | tee -a logs/prepare.log
             [ $code -eq 0 ] || exit $code
-            RES_DIR="$E2E_DATA/horizon-launcher/versions/$NIGHTLY_TAG/.local/horizon-client/26.3"
+            RES_VERSION=$(python3 -c "import json,os; print(json.load(open(os.environ['E2E_DATA']+'/horizon-launcher/versions/'+os.environ['NIGHTLY_TAG']+'/research-lock.json'))['minecraft']['version'])")
+            RES_DIR="$E2E_DATA/horizon-launcher/versions/$NIGHTLY_TAG/.local/horizon-client/$RES_VERSION"
             test -f "$RES_DIR/horizon-resources.json" || { echo "no horizon-resources.json under $RES_DIR"; exit 1; }
+            echo "export RES_VERSION=$RES_VERSION" >> .e2e-env
             echo "export RES_DIR=$RES_DIR" >> .e2e-env
             echo "prepared: $RES_DIR"
       - run:
@@ -372,7 +374,7 @@ jobs:
             printf '%s\n' "$SDK_PIN" > "$SDKC/versions/$NIGHTLY_TAG"
             echo "seeded $SDKC/$SDK_PIN + versions/$NIGHTLY_TAG = $SDK_PIN"
       - run:
-          name: native-build (released launcher 0.2.110 direct)
+          name: native-build (released launcher 0.2.123 direct)
           command: |
             set -eu
             set -a; . ./.e2e-env; set +a
@@ -514,6 +516,59 @@ jobs:
             echo "EXIT:$code"
             kill $XVFB_PID || true
             exit $code
+      - run:
+          name: Require screenshots for in-game e2e (default leg)
+          command: |
+            set -eu
+            set -a; . ./.e2e-env; set +a
+            mkdir -p "$PWD/logs"
+            gate_log="$PWD/logs/screenshot-gate.log"
+            set +e
+            # Owner ruling 2026-12-19: an in-game e2e must capture screenshots in
+            # the same default leg; "e2e.sh has no ctl screenshot call" is not an
+            # acceptable headless reason. Blocked/no-game harnesses skip cleanly.
+            python3 - <<'PYEOF'
+            import re, sys
+            from pathlib import Path
+            tools = Path("tools")
+            files = []
+            if (tools / "e2e.sh").is_file():
+                files.append(tools / "e2e.sh")
+            if tools.is_dir():
+                for p in sorted(tools.rglob("*")):
+                    if (p.is_file() and p.suffix in (".sh", ".bash", ".py")
+                            and "e2e" in p.name.lower() and p not in files):
+                        files.append(p)
+            ctl = re.compile(r"(?i)(?:\bhorizon-ctl\b|\bCTL\b)")
+            launch = re.compile(r"(?i)(?:\blaunch\b|--headless|--offscreen)")
+            for p in files:
+                try:
+                    text = p.read_text(errors="replace")
+                except OSError:
+                    continue
+                if p.suffix != ".py":
+                    text = "\n".join(l for l in text.splitlines()
+                                     if l.strip() and not l.lstrip().startswith("#"))
+                if ctl.search(text) and launch.search(text):
+                    sys.exit(0)
+            sys.exit(3)
+            PYEOF
+            in_game=$?
+            set -e
+            if [ "$in_game" -eq 3 ]; then
+              echo "screenshot gate: tools/e2e.sh launches no in-game phase; no frames required" | tee -a "$gate_log"
+              exit 0
+            fi
+            if [ "$in_game" -ne 0 ]; then
+              echo "::error::screenshot gate: harness scan failed (exit $in_game)" | tee -a "$gate_log"
+              exit 1
+            fi
+            shots=$( { find e2e-shots ports/_shared/evidence "$E2E_ROOT/scratch" -type f -name '*.png' 2>/dev/null || true; } | wc -l | tr -d ' ')
+            if [ "$shots" -eq 0 ]; then
+              echo "::error::in-game e2e PASSED but captured 0 PNGs: add ctl screenshot \"\$SHOT_DIR/<name>.png\" in the same default e2e leg (owner ruling 2026-12-19); 'the harness has no screenshot call' is not an acceptable headless reason" | tee -a "$gate_log"
+              exit 1
+            fi
+            echo "screenshot gate: $shots PNG frame(s) captured in the default e2e leg" | tee -a "$gate_log"
       - run:
           name: Inverted SELFTEST leg (must fail)
           command: |
